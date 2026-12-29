@@ -7,6 +7,3 @@ pub mod domain;
 mod error;
 pub mod ports;
 pub mod usecases;
-
-// The commands not yet sorted into the layers.
-mod setup;

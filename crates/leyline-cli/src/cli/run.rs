@@ -14,12 +14,11 @@ use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::{run_changes, run_copies, run_origin};
 use crate::cli::question::{run_reach, run_users, run_uses};
-use crate::cli::{changed, city, defs, diff, doctor, dupes, index, lineage, rename, show};
+use crate::cli::{changed, city, defs, diff, doctor, dupes, index, lineage, rename, setup, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
 use crate::domain::folder_keys::WORKTREE;
 use crate::error::Error;
-use crate::setup;
 use crate::usecases::city::CodeLimit;
 
 /// The command's output and its exit status.

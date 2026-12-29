@@ -3,6 +3,7 @@
 
 pub(crate) mod changed_request;
 pub(crate) mod city_description;
+pub(crate) mod deps_installer;
 pub(crate) mod disk_folder;
 pub(crate) mod disk_pages;
 pub(crate) mod env;
@@ -14,6 +15,7 @@ pub(crate) mod rename_write;
 pub(crate) mod sqlite_deps_file;
 pub(crate) mod sqlite_store_file;
 pub(crate) mod stderr_notes;
+pub(crate) mod stdout_lines;
 pub(crate) mod system_clock;
 #[cfg(test)]
 pub(crate) mod testing;

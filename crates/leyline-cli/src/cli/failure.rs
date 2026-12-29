@@ -13,6 +13,7 @@ use crate::cli::render;
 use crate::domain::rename::check::{Check, CheckFailure, Piece, Spot};
 use crate::domain::rename::edits::Refusal;
 use crate::error::{Error, Unfollowed, Unwritten};
+use crate::ports::installer::InstallFailure;
 use crate::ports::working_folder::WriteFailure;
 
 /// What a command reports besides its output.
@@ -125,6 +126,11 @@ impl Failure {
             Error::NoLongerFollowing { why } => Failure::error(no_longer_following(why)),
             Error::AnswerPanicked { text } => answer_panicked(text),
             Error::DescriptionNotSerialised { why } => Failure::error(why),
+            Error::CannotInstall { indexer, why } => cannot_install(indexer, why),
+            Error::NoHome => Failure {
+                code: 1,
+                message: NO_HOME.to_string(),
+            },
         }
     }
 }
@@ -293,6 +299,42 @@ fn cannot_listen(port: u16, why: &(dyn std::error::Error + Send + Sync)) -> Stri
 }
 
 /// What a command could not write on stdout, and why.
+/// `setup` with no user's folder to install into.
+const NO_HOME: &str = "leyline: cannot tell where to install, as HOME is unset or not absolute; \
+                       set LEYLINE_HOME to a folder.";
+
+/// `leyline: INDEXER could not be installed: REASON.`, and for a program not found, what
+/// to install or set; for a variable that names what cannot be run, to correct or unset
+/// it.
+fn cannot_install(indexer: &str, why: &InstallFailure) -> Failure {
+    let (reason, advice) = match why {
+        InstallFailure::Missing {
+            program,
+            program_env,
+        } => (
+            format!("{program} was not found"),
+            Some(format!("Install {program} or set {program_env}.")),
+        ),
+        InstallFailure::Unusable { program_env, .. } => (
+            format!("{program_env} names a file that cannot be run"),
+            Some(format!("Correct or unset {program_env}.")),
+        ),
+        InstallFailure::Installer { reason }
+        | InstallFailure::NotProved { reason }
+        | InstallFailure::Local { reason } => (reason.clone(), None),
+    };
+    let reason = reason.trim_end().trim_end_matches('.');
+    let mut message = format!(
+        "leyline: {}",
+        render::clean(&format!("{indexer} could not be installed: {reason}."))
+    );
+    if let Some(advice) = advice {
+        message.push('\n');
+        message.push_str(&render::clean(&advice));
+    }
+    Failure { code: 1, message }
+}
+
 fn output_not_written(why: &std::io::Error) -> String {
     format!("cannot write output: {why}")
 }
@@ -1604,5 +1646,65 @@ mod tests {
             let e = Error::RenameNotWritten { failure };
             assert_eq!(said(e), (words.to_string(), 1));
         }
+    }
+
+    /// `setup::cannot_install` built these before, code 1: the reason without its last
+    /// full stop and blanks, then a full stop; for a program not found or a variable that
+    /// names what cannot be run, the advice on a line of its own; each part cleaned.
+    #[test]
+    fn an_indexer_that_cannot_be_installed_says_why_and_what_to_do_with_code_1() {
+        let reason = |reason: &str| reason.to_string();
+        let cases = [
+            (
+                InstallFailure::Missing {
+                    program: "node\u{1b}".to_string(),
+                    program_env: "LEYLINE_NODE".to_string(),
+                },
+                "leyline: idx\\u{7} could not be installed: node\\u{1b} was not found.\n\
+                 Install node\\u{1b} or set LEYLINE_NODE.",
+            ),
+            (
+                InstallFailure::Unusable {
+                    program: "npm".to_string(),
+                    program_env: "LEYLINE_NPM\n".to_string(),
+                },
+                "leyline: idx\\u{7} could not be installed: LEYLINE_NPM\\n names a file that \
+                 cannot be run.\nCorrect or unset LEYLINE_NPM\\n.",
+            ),
+            (
+                InstallFailure::Installer {
+                    reason: reason("npm ERR! the registry cannot be reached.. \n"),
+                },
+                "leyline: idx\\u{7} could not be installed: npm ERR! the registry cannot be \
+                 reached.",
+            ),
+            (
+                InstallFailure::NotProved {
+                    reason: reason("the copy says 0.6.7\u{1b}"),
+                },
+                "leyline: idx\\u{7} could not be installed: the copy says 0.6.7\\u{1b}.",
+            ),
+            (
+                InstallFailure::Local {
+                    reason: reason("cannot make /h/x: denied"),
+                },
+                "leyline: idx\\u{7} could not be installed: cannot make /h/x: denied.",
+            ),
+        ];
+        for (why, words) in cases {
+            let e = Error::CannotInstall {
+                indexer: "idx\u{7}".to_string(),
+                why,
+            };
+            assert_eq!(said(e), (words.to_string(), 1));
+        }
+    }
+
+    /// `setup::run` built this before, code 1, as it is.
+    #[test]
+    fn no_user_folder_to_install_into_says_to_set_leyline_home_with_code_1() {
+        let expected = "leyline: cannot tell where to install, as HOME is unset or not \
+                        absolute; set LEYLINE_HOME to a folder.";
+        assert_eq!(said(Error::NoHome), (expected.to_string(), 1));
     }
 }

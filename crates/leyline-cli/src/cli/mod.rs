@@ -17,6 +17,7 @@ pub(crate) mod question;
 pub(crate) mod rename;
 pub(crate) mod render;
 pub(crate) mod run;
+pub(crate) mod setup;
 pub(crate) mod show;
 pub(crate) mod status_line;
 

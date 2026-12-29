@@ -13,6 +13,7 @@ use sorcerer_leyline_store::error::StoreError;
 use crate::domain::deps_request::Without;
 use crate::domain::rename::check::CheckFailure;
 use crate::domain::rename::edits::Refusal;
+use crate::ports::installer::InstallFailure;
 use crate::ports::working_folder::WriteFailure;
 
 /// One failure that can end a command. A variant holds the values its message names.
@@ -126,7 +127,8 @@ pub(crate) enum Error {
         port: u16,
         why: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// `city --watch` cannot write its address on stdout, for `why`.
+    /// `city --watch` cannot write its address on stdout, or `setup` a line of what it
+    /// does, for `why`.
     OutputNotWritten { why: std::io::Error },
     /// `city --watch` cannot make its token from the system's randomness, for `why`.
     NoToken { why: getrandom::Error },
@@ -145,6 +147,13 @@ pub(crate) enum Error {
     AnswerPanicked { text: String },
     /// The description `city` gives cannot be made JSON, for `why`.
     DescriptionNotSerialised { why: serde_json::Error },
+    /// `setup` cannot install the indexer `indexer`, for `why`.
+    CannotInstall {
+        indexer: String,
+        why: InstallFailure,
+    },
+    /// `setup` cannot tell the user's folder to install into.
+    NoHome,
 }
 
 /// What could not be made of a page and its description.

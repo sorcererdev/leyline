@@ -15,5 +15,6 @@ pub(crate) mod lineage;
 pub(crate) mod origin;
 pub(crate) mod questions;
 pub(crate) mod rename;
+pub(crate) mod setup;
 pub(crate) mod show;
 pub(crate) mod through_folder;

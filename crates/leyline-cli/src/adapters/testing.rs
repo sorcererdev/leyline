@@ -30,8 +30,10 @@ use crate::ports::clock::Clock;
 use crate::ports::deps_file::DepsFile;
 use crate::ports::environment::Environment;
 use crate::ports::indexers::Indexers;
+use crate::ports::installer::{Install, InstallFailure, Installed, Installer, SetupDone};
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
+use crate::ports::said::{Ended, Said};
 use crate::ports::store_file::StoreFile;
 use crate::ports::typed_paths::TypedPaths;
 use crate::ports::typed_revisions::TypedRevisions;
@@ -52,6 +54,12 @@ impl Heard {
     /// calls here, among the notes.
     pub(crate) fn hear(&self, note: String) {
         self.0.borrow_mut().push(note);
+    }
+
+    /// The note heard last, if any: what a stand-in port of a test looks at to tell that
+    /// another has been called before it returns.
+    pub(crate) fn last(&self) -> Option<String> {
+        self.0.borrow().last().cloned()
     }
 }
 
@@ -267,6 +275,101 @@ impl Environment for HeardEnvironment<'_> {
     fn user_folder(&self) -> Option<PathBuf> {
         self.heard.hear("user_folder".to_string());
         self.home.clone()
+    }
+}
+
+/// An installer for a use case's test that fetches and writes nothing: each language
+/// asked is said among the notes (`setup INDEXER VERSION in HOME`); it then says the line
+/// `a line before the step`, and checks that the line has reached the notes before it
+/// goes on (`the installer found the line said`), panicking if it has not. It fails with
+/// `fails` when given, else installs into the folder `copy` of the user's folder.
+pub(crate) struct HeardInstaller<'h> {
+    heard: &'h Heard,
+    fails: Option<InstallFailure>,
+}
+
+impl<'h> HeardInstaller<'h> {
+    /// The installer that says its calls to `heard` and fails with `fails`, if any.
+    pub(crate) fn new(heard: &'h Heard, fails: Option<InstallFailure>) -> HeardInstaller<'h> {
+        HeardInstaller { heard, fails }
+    }
+}
+
+impl Installer for HeardInstaller<'_> {
+    fn setup(&self, asked: &Install<'_>, say: &dyn Fn(&str)) -> Result<Installed, InstallFailure> {
+        self.heard.hear(format!(
+            "setup {} {} in {}",
+            asked.config.indexer,
+            asked.recipe.version,
+            asked.home.display()
+        ));
+        let line = "a line before the step";
+        say(line);
+        assert_eq!(
+            self.heard.last(),
+            Some(format!("say {line}")),
+            "the line said had not reached the lines before the installer went on"
+        );
+        self.heard
+            .hear("the installer found the line said".to_string());
+        match &self.fails {
+            Some(why) => Err(why.clone()),
+            None => Ok(Installed {
+                done: SetupDone::Installed,
+                folder: asked.home.join("copy"),
+            }),
+        }
+    }
+}
+
+/// How the lines of a [`HeardSaid`] end.
+#[derive(Clone, Copy)]
+pub(crate) enum Ending {
+    /// Every line is written.
+    Writing,
+    /// The reader went away.
+    ReaderGone,
+    /// A line could not be written: `the disk is full`.
+    NotWritten,
+}
+
+/// The lines of `setup` for a use case's test, written nowhere: each is said among the
+/// notes (`say LINE`, `installed INDEXER VERSION DONE in FOLDER`, `ended`), and the
+/// writing ends as `ending` says.
+pub(crate) struct HeardSaid<'h> {
+    heard: &'h Heard,
+    ending: Ending,
+}
+
+impl<'h> HeardSaid<'h> {
+    /// The lines that say themselves to `heard` and end as `ending` says.
+    pub(crate) fn new(heard: &'h Heard, ending: Ending) -> HeardSaid<'h> {
+        HeardSaid { heard, ending }
+    }
+}
+
+impl Said for HeardSaid<'_> {
+    fn say(&self, line: &str) {
+        self.heard.hear(format!("say {line}"));
+    }
+
+    fn installed(&self, indexer: &str, version: &str, installed: &Installed) {
+        self.heard.hear(format!(
+            "installed {indexer} {version} {:?} in {}",
+            installed.done,
+            installed.folder.display()
+        ));
+    }
+
+    fn ended(&self) -> Option<Ended> {
+        self.heard.hear("ended".to_string());
+        match self.ending {
+            Ending::Writing => None,
+            Ending::ReaderGone => Some(Ended::ReaderGone),
+            Ending::NotWritten => {
+                Some(Ended::NotWritten(std::io::Error::other("the disk is full")))
+            }
+        }
     }
 }
 
