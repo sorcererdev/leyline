@@ -28,8 +28,11 @@ enum Sink {
     Kept(Mutex<String>),
 }
 
-impl Notes for StderrNotes {
-    fn folder_read(&self, folder: &Folder) {
+impl StderrNotes {
+    /// The working folder was read: its files held at HEAD's reading and those not read,
+    /// each list said when it is not empty. Said by the wiring, which reads the folder
+    /// for `WORKTREE` before a use case runs; no use case says it.
+    pub(crate) fn folder_read(&self, folder: &Folder) {
         if !folder.held.is_empty() {
             self.say(&format!(
                 "working folder: held at HEAD's reading (a syntax error): {}",
@@ -43,7 +46,9 @@ impl Notes for StderrNotes {
             ));
         }
     }
+}
 
+impl Notes for StderrNotes {
     fn tree_indexed(&self, summary: &IndexSummary) {
         self.say(&format!(
             "indexed {} files ({} parsed, {} cached); skipped {} large, {} with non-UTF-8 \

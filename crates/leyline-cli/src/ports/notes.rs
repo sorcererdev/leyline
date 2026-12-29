@@ -1,12 +1,11 @@
 //! What a command says on stderr while it works, as things that happened with their
-//! data: the working folder read, a tree or the history indexed, the indexer run, the
+//! data: a tree or the history indexed, the indexer run, the
 //! checks of a rename timed.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use sorcerer_leyline_deps::domain::unavailable::Unavailable;
-use sorcerer_leyline_history::domain::folder::Folder;
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::domain::index_summary::IndexSummary;
 use sorcerer_leyline_history::domain::lineage::summary::HistorySummary;
@@ -15,9 +14,6 @@ use sorcerer_leyline_history::domain::lineage::summary::HistorySummary;
 /// with the data its line holds; the words are the adapter's, and an adapter may say
 /// nothing of a thing.
 pub(crate) trait Notes {
-    /// The working folder was read: its files held at HEAD's reading and those not read,
-    /// each list said when it is not empty.
-    fn folder_read(&self, folder: &Folder);
     /// A commit's tree was indexed into the store.
     fn tree_indexed(&self, summary: &IndexSummary);
     /// The history was deeper than when it was indexed (a shallow clone was deepened): the

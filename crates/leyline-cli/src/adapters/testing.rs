@@ -64,9 +64,6 @@ impl Heard {
 }
 
 impl Notes for Heard {
-    fn folder_read(&self, folder: &Folder) {
-        self.hear(format!("folder_read {:?} {:?}", folder.held, folder.broken));
-    }
     fn tree_indexed(&self, summary: &IndexSummary) {
         self.hear(format!("tree_indexed {}", summary.files));
     }

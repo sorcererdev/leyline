@@ -31,9 +31,12 @@ enum Sink {
     Kept(Mutex<String>),
 }
 
-impl Notes for WatchNotes {
-    fn folder_read(&self, _folder: &Folder) {}
+impl WatchNotes {
+    /// The working folder was read: nothing is said of it.
+    pub(crate) fn folder_read(&self, _folder: &Folder) {}
+}
 
+impl Notes for WatchNotes {
     fn tree_indexed(&self, _summary: &IndexSummary) {}
 
     fn history_rebuilt(&self) {}

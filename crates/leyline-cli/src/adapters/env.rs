@@ -139,6 +139,14 @@ pub(crate) enum NotesInForce {
 }
 
 impl NotesInForce {
+    /// The working folder was read, said as the adapter in force says it.
+    pub(crate) fn folder_read(&self, folder: &Folder) {
+        match self {
+            NotesInForce::Stderr(notes) => notes.folder_read(folder),
+            NotesInForce::Watch(notes) => notes.folder_read(folder),
+        }
+    }
+
     /// The adapter in force.
     fn in_force(&self) -> &dyn Notes {
         match self {
@@ -149,10 +157,6 @@ impl NotesInForce {
 }
 
 impl Notes for NotesInForce {
-    fn folder_read(&self, folder: &Folder) {
-        self.in_force().folder_read(folder);
-    }
-
     fn tree_indexed(&self, summary: &IndexSummary) {
         self.in_force().tree_indexed(summary);
     }
