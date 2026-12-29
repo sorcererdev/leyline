@@ -12,7 +12,6 @@ use sorcerer_leyline_deps::domain::lists::without_ordinals;
 use sorcerer_leyline_lang::domain::address::address;
 
 use crate::domain::rename::edits::{Edit, EditKind, Tree};
-use crate::domain::rename::lists::Lists;
 
 /// A rename that passed its checks: what it says, and whether its files were written.
 pub(crate) struct Renamed {
@@ -148,6 +147,42 @@ pub(crate) fn report_of(
         files_not_read: lists.files_not_read,
         read_as_changed,
         places: edits.len(),
+    }
+}
+
+/// The three lists, each sorted by path, then line, then text, each item once.
+pub(crate) struct Lists {
+    pub(crate) not_settled: Vec<NotSettled>,
+    pub(crate) mentions: Vec<Mention>,
+    pub(crate) files_not_read: Vec<NotRead>,
+}
+
+impl Lists {
+    /// The three lists of these items, each sorted and each item once.
+    pub(crate) fn sorted(
+        mut not_settled: Vec<NotSettled>,
+        mut mentions: Vec<Mention>,
+        mut files_not_read: Vec<NotRead>,
+    ) -> Lists {
+        not_settled.sort_by(|a, b| {
+            (&a.path, a.line, &a.text, &a.definition, &a.reason).cmp(&(
+                &b.path,
+                b.line,
+                &b.text,
+                &b.definition,
+                &b.reason,
+            ))
+        });
+        not_settled.dedup();
+        mentions.sort();
+        mentions.dedup();
+        files_not_read.sort();
+        files_not_read.dedup();
+        Lists {
+            not_settled,
+            mentions,
+            files_not_read,
+        }
     }
 }
 

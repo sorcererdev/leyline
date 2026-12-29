@@ -74,42 +74,6 @@ impl Renaming<'_> {
     }
 }
 
-/// The three lists, each sorted by path, then line, then text, each item once.
-pub(crate) struct Lists {
-    pub(crate) not_settled: Vec<NotSettled>,
-    pub(crate) mentions: Vec<Mention>,
-    pub(crate) files_not_read: Vec<NotRead>,
-}
-
-impl Lists {
-    /// The three lists of these items, each sorted and each item once.
-    pub(crate) fn sorted(
-        mut not_settled: Vec<NotSettled>,
-        mut mentions: Vec<Mention>,
-        mut files_not_read: Vec<NotRead>,
-    ) -> Lists {
-        not_settled.sort_by(|a, b| {
-            (&a.path, a.line, &a.text, &a.definition, &a.reason).cmp(&(
-                &b.path,
-                b.line,
-                &b.text,
-                &b.definition,
-                &b.reason,
-            ))
-        });
-        not_settled.dedup();
-        mentions.sort();
-        mentions.dedup();
-        files_not_read.sort();
-        files_not_read.dedup();
-        Lists {
-            not_settled,
-            mentions,
-            files_not_read,
-        }
-    }
-}
-
 /// What a file of HEAD's tree asks of the lists, by its path and size alone.
 pub(crate) enum OtherFile {
     /// The engine reads it, or it is a file of the language the engine left out: the

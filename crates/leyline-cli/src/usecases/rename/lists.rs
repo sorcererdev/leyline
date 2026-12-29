@@ -9,10 +9,10 @@ use sorcerer_leyline_history::ports::repository::Repository;
 
 use super::Made;
 use crate::domain::rename::lists::{
-    Lists, OtherFile, Renaming, in_the_language, not_analysed, not_listed, not_settled,
-    of_the_language, other_file, outside_the_family, searched, stubs, uncommitted_in, unparsed_in,
+    OtherFile, Renaming, in_the_language, not_analysed, not_listed, not_settled, of_the_language,
+    other_file, outside_the_family, searched, stubs, uncommitted_in, unparsed_in,
 };
-use crate::domain::reports::rename::NotSettled;
+use crate::domain::reports::rename::{Lists, NotSettled};
 use crate::error::Error;
 use crate::ports::reading::RepoView;
 use crate::ports::working_folder::WorkingFolder;
