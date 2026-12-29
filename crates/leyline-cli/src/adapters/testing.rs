@@ -138,7 +138,8 @@ impl Bench {
 
 /// A dependency file for a use case's test: a real one, in a folder of its own, that says
 /// among the notes each time it is asked whether it is there (`deps_exists`), when it is
-/// opened (`deps_opened`, the first time only), and each file asked for beside it
+/// opened (`deps_opened`, the first time after it was made or closed), when it is closed
+/// (`deps_closed`), and each file asked for beside it
 /// (`has_beside NAME`), which is there when [`HeardDepsFile::beside`] names it.
 pub(crate) struct HeardDepsFile<'h> {
     heard: &'h Heard,
@@ -177,6 +178,11 @@ impl DepsFile for HeardDepsFile<'_> {
             self.store = Some(SqliteDepsStore::open(&self.path()).unwrap());
         }
         Ok(self.store.as_mut().unwrap())
+    }
+
+    fn close(&mut self) {
+        self.heard.hear("deps_closed".to_string());
+        self.store = None;
     }
 
     fn has_beside(&self, file_name: &str) -> bool {

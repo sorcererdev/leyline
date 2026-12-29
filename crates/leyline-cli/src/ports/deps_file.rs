@@ -16,6 +16,10 @@ pub(crate) trait DepsFile {
     /// ([`Unavailable::Store`]), as a dependency file that is not a database makes it.
     fn open(&mut self) -> Result<&mut Self::Store, Unavailable>;
 
+    /// Closes the store if it is open, and forgets a failure kept from opening it: the
+    /// next [`DepsFile::open`] opens the file afresh, as a new one would.
+    fn close(&mut self);
+
     /// Whether a regular file named `file_name` is beside the dependency file: the file
     /// that keeps the indexer's error output for a tree, `errors-<tree>.txt`.
     fn has_beside(&self, file_name: &str) -> bool;

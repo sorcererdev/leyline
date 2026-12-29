@@ -81,7 +81,7 @@ pub(crate) struct Request<'a> {
 }
 
 /// `rename TARGET NEW`: HEAD's tables (the indexer run when nothing is stored), the
-/// target found among them, HEAD's half and positions of its language, the refusals of
+/// dependency file closed, the target found among them, HEAD's half and positions of its language, the refusals of
 /// its file, the edits renaming it, the working folder read and its refusals, the size
 /// limit, the two checks (their times read from `clock` and said), the three lists of
 /// what was not updated, and the files written in `folder` unless it is a dry run. A
@@ -104,7 +104,11 @@ where
     C: Clock,
 {
     let (head, new) = (&request.head, request.new);
-    let tables = tables(view, asking, &head.commit, &head.typed, &TABLES)?;
+    let tables = tables(view, asking, &head.commit, &head.typed, &TABLES);
+    // Closed while the target is looked for, its log beside it checkpointed and gone, and
+    // opened again by the half: a kill in the search leaves no `-wal` or `-shm` file.
+    asking.deps.close();
+    let tables = tables?;
     let found = find_with(&tables, request.target, &mut || {
         without_indexer(view, &head.commit, request.target)
     })?;
@@ -444,6 +448,22 @@ mod tests {
     /// `start`; and the notes heard of the indexer's runs, the working folder, the clock
     /// and the checks' times, in order.
     fn renaming(new: &str, writing: Writing) -> (Result<Renamed, Error>, Vec<String>) {
+        let (renamed, notes) = renaming_target("f", new, writing);
+        let kept = ["run", "read_on", "now", "checks_timed", "write_all"];
+        let notes = notes
+            .into_iter()
+            .filter(|note| kept.iter().any(|k| note.starts_with(k)))
+            .collect();
+        (renamed, notes)
+    }
+
+    /// What renaming `target` to `new` in a commit of [`FILES`] gives, as [`renaming`]
+    /// says, and every note heard, in order.
+    fn renaming_target(
+        target: &str,
+        new: &str,
+        writing: Writing,
+    ) -> (Result<Renamed, Error>, Vec<String>) {
         let repo = TestRepo::new();
         for (path, text) in FILES {
             repo.write(path, text);
@@ -464,7 +484,7 @@ mod tests {
         };
         let request = Request {
             head,
-            target: "f",
+            target,
             new,
             writing,
         };
@@ -476,13 +496,38 @@ mod tests {
             &clock,
             &request,
         );
-        let kept = ["run", "read_on", "now", "checks_timed", "write_all"];
-        let notes = heard
-            .notes()
+        (renamed, heard.notes())
+    }
+
+    /// The notes among `notes` of the dependency file and of the indexer's runs.
+    fn of_the_file(notes: Vec<String>) -> Vec<String> {
+        let kept = ["deps_", "run"];
+        notes
             .into_iter()
             .filter(|note| kept.iter().any(|k| note.starts_with(k)))
-            .collect();
-        (renamed, notes)
+            .collect()
+    }
+
+    /// The dependency file is closed once HEAD's tables are had, before the target is
+    /// looked for, and opened again for the half and the positions; it stays open from
+    /// then to the end, through the indexer's run on the edited tree.
+    #[test]
+    fn the_dependency_file_is_closed_between_the_tables_and_the_half() {
+        let (renamed, notes) = renaming_target("f", "start", Writing::DryRun);
+        renamed.unwrap();
+        assert_eq!(
+            of_the_file(notes),
+            ["deps_opened", "run", "deps_closed", "deps_opened", "run"]
+        );
+    }
+
+    /// A target that is not found is looked for with the dependency file closed: the
+    /// search fails after the close, and the file is not opened again.
+    #[test]
+    fn a_target_not_found_is_looked_for_with_the_dependency_file_closed() {
+        let (renamed, notes) = renaming_target("missing", "start", Writing::DryRun);
+        assert!(matches!(renamed, Err(Error::NotOne { .. })));
+        assert_eq!(of_the_file(notes), ["deps_opened", "run", "deps_closed"]);
     }
 
     /// A dry run reads the clock four times, around the read-back and around the second

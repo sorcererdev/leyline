@@ -43,6 +43,10 @@ impl DepsFile for SqliteDepsFile {
             })
     }
 
+    fn close(&mut self) {
+        self.opened = None;
+    }
+
     fn has_beside(&self, file_name: &str) -> bool {
         self.dir.join(file_name).is_file()
     }
@@ -69,5 +73,52 @@ mod tests {
         let second = file.open().map(|_| ()).unwrap_err();
         assert_eq!(second, first);
         assert!(!path.exists());
+    }
+
+    /// The file beside `path` whose name ends in `suffix`: `-wal` or `-shm`.
+    fn beside(path: &std::path::Path, suffix: &str) -> PathBuf {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    }
+
+    /// Closing the file closes its store: the files that keep its log, `-wal` and `-shm`,
+    /// are gone, and the next open is a fresh one that sees what was stored.
+    #[test]
+    fn a_closed_file_leaves_no_log_beside_it_and_opens_again_with_what_was_stored() {
+        use sorcerer_leyline_store::ports::deps_store::DepsStore;
+        use sorcerer_leyline_store::{DepsKey, Oid};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.deps.db");
+        let key = DepsKey {
+            tree: Oid(vec![0xab; 20]),
+            language: "lang".to_string(),
+            indexer: "indexer".to_string(),
+            version: "1".to_string(),
+            mode: "isolated".to_string(),
+            config: [7; 32],
+        };
+        let mut file = SqliteDepsFile::new(path.clone(), dir.path().to_path_buf());
+        file.open().unwrap().put_positions(&key, b"kept").unwrap();
+        assert!(beside(&path, "-wal").exists() && beside(&path, "-shm").exists());
+        file.close();
+        assert!(!beside(&path, "-wal").exists(), "-wal left");
+        assert!(!beside(&path, "-shm").exists(), "-shm left");
+        let stored = file.open().unwrap().positions(&key).unwrap();
+        assert_eq!(stored.as_deref(), Some(&b"kept"[..]));
+    }
+
+    /// A failure kept from an open is forgotten by closing: the next open tries again.
+    #[test]
+    fn closing_forgets_a_kept_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.deps.db");
+        std::fs::write(&path, "garbage\n").unwrap();
+        let mut file = SqliteDepsFile::new(path.clone(), dir.path().to_path_buf());
+        assert!(file.open().is_err());
+        std::fs::remove_file(&path).unwrap();
+        file.close();
+        assert!(file.open().is_ok());
+        assert!(path.exists());
     }
 }
