@@ -3683,3 +3683,806 @@ fn city_watch_makes_the_store_and_with_deps_the_dependency_file() {
         assert_eq!(beside(dir.path()), files, "{args:?}");
     }
 }
+
+// ---- `doctor` and `setup`: the whole of each output, and what is left on the disk ----
+
+/// The folders of one run of `doctor` or `setup`: the user's folder, empty; a folder of
+/// stand-ins for `PATH` to name; a helper program in a folder of its own; and the
+/// folder of the store, empty, outside any repository.
+struct Machine {
+    _dir: tempfile::TempDir,
+    home: std::path::PathBuf,
+    bin: std::path::PathBuf,
+    node: std::path::PathBuf,
+    stores: std::path::PathBuf,
+}
+
+impl Machine {
+    fn new() -> Machine {
+        let dir = tempfile::tempdir().unwrap();
+        let [home, bin, helpers, stores] =
+            ["home", "bin", "helpers", "stores"].map(|name| dir.path().join(name));
+        for folder in [&home, &bin, &helpers, &stores] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        Machine {
+            node: sorcerer_leyline_testkit::helper_program(&helpers),
+            _dir: dir,
+            home,
+            bin,
+            stores,
+        }
+    }
+
+    fn store(&self) -> std::path::PathBuf {
+        self.stores.join("s.db")
+    }
+
+    /// The dependency file beside the store, as the program names it.
+    fn deps_file(&self) -> std::path::PathBuf {
+        sorcerer_leyline_store::SqliteDepsStore::path_beside(&self.store())
+    }
+
+    /// Where `setup`'s copy goes in the user's folder.
+    fn folder(&self) -> std::path::PathBuf {
+        common::setup_copy(&self.home).0
+    }
+
+    /// A stand-in where `setup` would have installed its copy, giving `version`.
+    fn install_copy(&self, version: &str, tools: &Path) -> std::path::PathBuf {
+        let (_, program) = common::setup_copy(&self.home);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        common::stand_in_indexer(version, tools, &program).write()
+    }
+
+    /// A stand-in indexer in the folder `PATH` names, giving `version`.
+    fn on_path(&self, version: &str, tools: &Path) -> std::path::PathBuf {
+        common::stand_in_indexer(version, tools, &self.bin.join("scip-python")).write()
+    }
+
+    fn home_env(&self) -> (&'static str, std::ffi::OsString) {
+        ("LEYLINE_HOME", self.home.clone().into_os_string())
+    }
+
+    fn node_env(&self) -> (&'static str, std::ffi::OsString) {
+        ("LEYLINE_NODE", self.node.clone().into_os_string())
+    }
+
+    fn path_env(&self) -> (&'static str, std::ffi::OsString) {
+        ("PATH", self.bin.clone().into_os_string())
+    }
+
+    /// What is in the user's folder, as paths from it with `/` between their names, down
+    /// to the folders a copy is put in, sorted (a copy's own files are not listed).
+    fn user_folder(&self) -> Vec<String> {
+        fn walk(dir: &Path, from: &str, depth: usize, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let name = format!("{from}{}", entry.file_name().into_string().unwrap());
+                if depth < 2 && entry.file_type().unwrap().is_dir() {
+                    walk(&entry.path(), &format!("{name}/"), depth + 1, out);
+                }
+                out.push(name);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.home, "", 0, &mut out);
+        out.sort();
+        out
+    }
+}
+
+/// A JSON string as the program writes one: quoted, `\` and `"` escaped.
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap()
+}
+
+/// A path as the program writes it in JSON.
+fn quoted_path(path: &Path) -> String {
+    quoted(&path.display().to_string())
+}
+
+/// The repository's git directory as `doctor` names it.
+fn doctor_git_dir(r: &TestRepo) -> std::path::PathBuf {
+    sorcerer_leyline_platform::paths::canonical(r.path())
+        .unwrap()
+        .join(".git")
+}
+
+/// The whole text `doctor` gives with the store and the dependency file of `m` in the
+/// states `states`, with `python` the lines of the one language that has an indexer.
+fn doctor_text(r: &TestRepo, m: &Machine, states: [&str; 2], python: &str) -> String {
+    format!(
+        "repository: {}\n\
+         store: {} ({})\n\
+         dependency file: {} ({})\n\
+         haskell: no indexer\n\
+         javascript: no indexer\n\
+         json: no indexer\n\
+         markdown: no indexer\n\
+         {python}\
+         rust: no indexer\n\
+         toml: no indexer\n\
+         tsx: no indexer\n\
+         typescript: no indexer\n",
+        doctor_git_dir(r).display(),
+        states[0],
+        m.store().display(),
+        states[1],
+        m.deps_file().display(),
+    )
+}
+
+/// The JSON entry of a language with no indexer, indented as in the document.
+fn no_indexer_json(language: &str) -> String {
+    format!(
+        "    {{\n      \"language\": \"{language}\",\n      \"indexer\": null,\n      \
+         \"found\": null,\n      \"found_by\": null,\n      \"version\": null,\n      \
+         \"pinned\": null,\n      \"reason\": \"no indexer\",\n      \"setup\": null,\n      \
+         \"helpers\": null\n    }}"
+    )
+}
+
+/// What `doctor --json` says of the one language that has an indexer.
+struct PythonJson<'a> {
+    /// The program found, which way, and its version.
+    found: Option<(&'a Path, &'a str, &'a str)>,
+    reason: Option<&'a str>,
+    /// `setup`'s copy: its folder, and whether it is installed.
+    setup: Option<(&'a Path, bool)>,
+    /// Where the helper was found.
+    node: Option<&'a Path>,
+}
+
+impl PythonJson<'_> {
+    /// The entry, indented as in the document.
+    fn entry(&self) -> String {
+        let or_null = |value: Option<String>| value.unwrap_or_else(|| "null".to_string());
+        let (found, found_by, version) = match self.found {
+            Some((program, by, version)) => (quoted_path(program), quoted(by), quoted(version)),
+            None => ("null".to_string(), "null".to_string(), "null".to_string()),
+        };
+        let setup = or_null(self.setup.map(|(folder, installed)| {
+            format!(
+                "{{\n        \"folder\": {},\n        \"installed\": {installed}\n      }}",
+                quoted_path(folder)
+            )
+        }));
+        format!(
+            "    {{\n      \"language\": \"python\",\n      \"indexer\": \"scip-python\",\n      \
+             \"found\": {found},\n      \"found_by\": {found_by},\n      \
+             \"version\": {version},\n      \"pinned\": \"0.6.8\",\n      \
+             \"reason\": {},\n      \"setup\": {setup},\n      \"helpers\": [\n        \
+             {{\n          \"program\": \"node\",\n          \"found\": {}\n        }}\n      \
+             ]\n    }}",
+            or_null(self.reason.map(quoted)),
+            or_null(self.node.map(quoted_path)),
+        )
+    }
+}
+
+/// The whole document `doctor --json` gives, as [`doctor_text`] for the text.
+fn doctor_json(r: &TestRepo, m: &Machine, states: [&str; 2], python: &PythonJson) -> String {
+    let mut languages: Vec<String> = ["haskell", "javascript", "json", "markdown"]
+        .iter()
+        .map(|l| no_indexer_json(l))
+        .collect();
+    languages.push(python.entry());
+    languages.extend(
+        ["rust", "toml", "tsx", "typescript"]
+            .iter()
+            .map(|l| no_indexer_json(l)),
+    );
+    format!(
+        "{{\n  \"repository\": {},\n  \"store\": {{\n    \"path\": {},\n    \"state\": {}\n  \
+         }},\n  \"dependency_file\": {{\n    \"path\": {},\n    \"state\": {}\n  }},\n  \
+         \"languages\": [\n{}\n  ]\n}}\n",
+        quoted_path(&doctor_git_dir(r)),
+        quoted_path(&m.store()),
+        quoted(states[0]),
+        quoted_path(&m.deps_file()),
+        quoted(states[1]),
+        languages.join(",\n"),
+    )
+}
+
+/// `doctor` and `doctor --json` on `h`'s repository with the store of `m`, as on a
+/// machine where nothing is installed but what `env` names: each exits 0, says nothing
+/// on stderr, gives the whole of `text` and `json` on stdout, and makes no file beside
+/// the store or in the user's folder.
+fn doctor_gives(
+    h: &History,
+    m: &Machine,
+    env: &[(&str, std::ffi::OsString)],
+    text: &str,
+    json: &str,
+) {
+    let in_home = m.user_folder();
+    let out = run_not_installed(&m.store(), &h.r, &["doctor"], 0, env);
+    assert_eq!(out.stderr, "", "stderr of the text");
+    assert_eq!(out.stdout, text);
+    let out = run_not_installed(&m.store(), &h.r, &["doctor", "--json"], 0, env);
+    assert_eq!(out.stderr, "", "stderr of the JSON");
+    assert_eq!(out.stdout, json);
+    assert_eq!(beside(&m.stores), Vec::<String>::new());
+    assert_eq!(m.user_folder(), in_home);
+}
+
+/// With nothing installed, `doctor` says the indexer is not installed, where `setup`'s
+/// copy would be, and that the helper was not found.
+#[test]
+fn doctor_with_nothing_installed_says_where_the_copy_would_be() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let folder = m.folder();
+    let text = doctor_text(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &format!(
+            "python: scip-python unavailable: scip-python is not installed\n\
+             \x20 setup's copy: not installed, would be in {}\n\
+             \x20 node: not found\n",
+            folder.display()
+        ),
+    );
+    let json = doctor_json(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &PythonJson {
+            found: None,
+            reason: Some("unavailable: scip-python is not installed"),
+            setup: Some((&folder, false)),
+            node: None,
+        },
+    );
+    doctor_gives(&h, &m, &[m.home_env()], &text, &json);
+}
+
+/// The indexer named by its variable is found by it, its version noted against the one
+/// `setup` installs; the helper by its own variable. The indexer is asked its version,
+/// and never run.
+#[test]
+fn doctor_with_the_indexer_by_its_variable_names_the_variable() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let folder = m.folder();
+    let fake = h.fake_program();
+    let text = doctor_text(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &format!(
+            "python: scip-python found at {} (by LEYLINE_SCIP_PYTHON), version fake 1.0 \
+             (setup installs 0.6.8)\n\
+             \x20 setup's copy: not installed, would be in {}\n\
+             \x20 node: found at {}\n",
+            fake.display(),
+            folder.display(),
+            h.node().display()
+        ),
+    );
+    let json = doctor_json(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &PythonJson {
+            found: Some((&fake, "variable", "fake 1.0")),
+            reason: None,
+            setup: Some((&folder, false)),
+            node: Some(h.node()),
+        },
+    );
+    let mut env = h.fake_env();
+    env.push(m.home_env());
+    doctor_gives(&h, &m, &env, &text, &json);
+    assert_eq!(h.fake_runs(), 0);
+}
+
+/// `setup`'s copy is found before `PATH` is looked in, and said to be installed.
+#[test]
+fn doctor_with_setups_copy_finds_it_before_the_path() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let folder = m.folder();
+    let copy = m.install_copy("0.6.8", h.tools());
+    m.on_path("0.6.8", h.tools());
+    let text = doctor_text(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &format!(
+            "python: scip-python found at {} (installed by setup), version 0.6.8\n\
+             \x20 setup's copy: installed in {}\n\
+             \x20 node: found at {}\n",
+            copy.display(),
+            folder.display(),
+            m.node.display()
+        ),
+    );
+    let json = doctor_json(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &PythonJson {
+            found: Some((&copy, "setup", "0.6.8")),
+            reason: None,
+            setup: Some((&folder, true)),
+            node: Some(&m.node),
+        },
+    );
+    doctor_gives(
+        &h,
+        &m,
+        &[m.home_env(), m.node_env(), m.path_env()],
+        &text,
+        &json,
+    );
+}
+
+/// With no copy, the indexer on `PATH` is found there, and the pinned version has no
+/// note.
+#[test]
+fn doctor_with_the_indexer_on_the_path_says_so() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let folder = m.folder();
+    let on_path = m.on_path("0.6.8", h.tools());
+    let text = doctor_text(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &format!(
+            "python: scip-python found at {} (on PATH), version 0.6.8\n\
+             \x20 setup's copy: not installed, would be in {}\n\
+             \x20 node: found at {}\n",
+            on_path.display(),
+            folder.display(),
+            m.node.display()
+        ),
+    );
+    let json = doctor_json(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &PythonJson {
+            found: Some((&on_path, "path", "0.6.8")),
+            reason: None,
+            setup: Some((&folder, false)),
+            node: Some(&m.node),
+        },
+    );
+    doctor_gives(
+        &h,
+        &m,
+        &[m.home_env(), m.node_env(), m.path_env()],
+        &text,
+        &json,
+    );
+}
+
+/// The copy installed and no helper to run it: the indexer is unavailable for the
+/// helper, and the copy is still said to be there.
+#[test]
+fn doctor_with_a_helper_missing_says_the_helper_and_the_copy() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let folder = m.folder();
+    m.install_copy("0.6.8", h.tools());
+    let text = doctor_text(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &format!(
+            "python: scip-python unavailable: node was not found\n\
+             \x20 setup's copy: installed in {}\n\
+             \x20 node: not found\n",
+            folder.display()
+        ),
+    );
+    let json = doctor_json(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &PythonJson {
+            found: None,
+            reason: Some("unavailable: node was not found"),
+            setup: Some((&folder, true)),
+            node: None,
+        },
+    );
+    doctor_gives(&h, &m, &[m.home_env()], &text, &json);
+}
+
+/// A helper's variable that names nothing that can be run: the indexer is unavailable
+/// for it, and the helper is not found.
+#[test]
+fn doctor_with_a_helper_variable_naming_nothing_says_to_mend_it() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let folder = m.folder();
+    m.install_copy("0.6.8", h.tools());
+    let reason = "unavailable: LEYLINE_NODE names a file that cannot be run";
+    let text = doctor_text(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &format!(
+            "python: scip-python {reason}\n\
+             \x20 setup's copy: installed in {}\n\
+             \x20 node: not found\n",
+            folder.display()
+        ),
+    );
+    let json = doctor_json(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &PythonJson {
+            found: None,
+            reason: Some(reason),
+            setup: Some((&folder, true)),
+            node: None,
+        },
+    );
+    let env = [
+        m.home_env(),
+        ("LEYLINE_NODE", std::ffi::OsString::from(common::NO_INDEXER)),
+    ];
+    doctor_gives(&h, &m, &env, &text, &json);
+}
+
+/// A copy whose program cannot be run is not installed, and not found. Where files have
+/// no mode a copy cannot lose its right to run, and this test does not run.
+#[test]
+fn doctor_with_a_copy_that_cannot_be_run_says_it_is_not_installed() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let folder = m.folder();
+    let copy = m.install_copy("0.6.8", h.tools());
+    if sorcerer_leyline_platform::testing::mode_of(&copy)
+        .unwrap()
+        .is_none()
+    {
+        sorcerer_leyline_platform::testing::cannot_here(
+            "doctor_with_a_copy_that_cannot_be_run_says_it_is_not_installed",
+            "files have no mode, so a copy cannot lose its right to run",
+        );
+        return;
+    }
+    sorcerer_leyline_platform::testing::set_mode(&copy, 0o644).unwrap();
+    let text = doctor_text(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &format!(
+            "python: scip-python unavailable: scip-python is not installed\n\
+             \x20 setup's copy: not installed, would be in {}\n\
+             \x20 node: found at {}\n",
+            folder.display(),
+            m.node.display()
+        ),
+    );
+    let json = doctor_json(
+        &h.r,
+        &m,
+        ["absent", "absent"],
+        &PythonJson {
+            found: None,
+            reason: Some("unavailable: scip-python is not installed"),
+            setup: Some((&folder, false)),
+            node: Some(&m.node),
+        },
+    );
+    doctor_gives(&h, &m, &[m.home_env(), m.node_env()], &text, &json);
+}
+
+/// `doctor` on `h`'s repository with the store of `m` where no user's folder can be told:
+/// neither the user's home nor any variable a cache folder is read from is set. The
+/// helper is named by its variable, and `PATH` is the folder of stand-ins.
+fn doctor_without_a_home(h: &History, m: &Machine, json: bool) -> Out {
+    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    for (home, _) in sorcerer_leyline_platform::testing::user_home_vars(Path::new("")) {
+        cmd.env_remove(home);
+    }
+    for name in sorcerer_leyline_platform::testing::user_cache_vars() {
+        cmd.env_remove(name);
+    }
+    cmd.env_remove("LEYLINE_SCIP_PYTHON")
+        .env_remove("LEYLINE_HOME")
+        .env("LEYLINE_NODE", &m.node)
+        .env("PATH", &m.bin)
+        .arg("-C")
+        .arg(h.r.path())
+        .arg("--store")
+        .arg(m.store())
+        .arg("doctor");
+    if json {
+        cmd.arg("--json");
+    }
+    let out = cmd.assert().code(0).get_output().clone();
+    Out {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    }
+}
+
+/// No user's folder can be told: there is no copy to report, and the text says how to
+/// name one.
+#[test]
+fn doctor_with_no_folder_to_look_in_says_to_set_leyline_home() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let out = doctor_without_a_home(&h, &m, false);
+    assert_eq!(out.stderr, "");
+    assert_eq!(
+        out.stdout,
+        doctor_text(
+            &h.r,
+            &m,
+            ["absent", "absent"],
+            &format!(
+                "python: scip-python unavailable: scip-python was not found\n\
+                 \x20 setup's copy: no folder to look in; set LEYLINE_HOME\n\
+                 \x20 node: found at {}\n",
+                m.node.display()
+            ),
+        )
+    );
+    let out = doctor_without_a_home(&h, &m, true);
+    assert_eq!(out.stderr, "");
+    assert_eq!(
+        out.stdout,
+        doctor_json(
+            &h.r,
+            &m,
+            ["absent", "absent"],
+            &PythonJson {
+                found: None,
+                reason: Some("unavailable: scip-python was not found"),
+                setup: None,
+                node: Some(&m.node),
+            },
+        )
+    );
+    assert_eq!(beside(&m.stores), Vec::<String>::new());
+    assert_eq!(m.user_folder(), Vec::<String>::new());
+}
+
+/// A store that is not a database and a dependency file that is a database of another
+/// kind are each named so, and left as they were.
+#[test]
+fn doctor_names_a_foreign_database_and_leaves_it() {
+    let h = with_the_stand_in(&[]);
+    let m = Machine::new();
+    let junk = "not a database, though long enough to have a header.....................\
+                ...............................\n";
+    std::fs::write(m.store(), junk).unwrap();
+    drop(sorcerer_leyline_store::SqliteStore::open(&m.deps_file(), &[]).unwrap());
+    let files = beside(&m.stores);
+    let deps_bytes = std::fs::read(m.deps_file()).unwrap();
+    let folder = m.folder();
+    let fake = h.fake_program();
+    let foreign = ["not a Leyline store", "not a Leyline store"];
+    let mut env = h.fake_env();
+    env.push(m.home_env());
+    let out = run_not_installed(&m.store(), &h.r, &["doctor"], 0, &env);
+    assert_eq!(out.stderr, "");
+    assert_eq!(
+        out.stdout,
+        doctor_text(
+            &h.r,
+            &m,
+            foreign,
+            &format!(
+                "python: scip-python found at {} (by LEYLINE_SCIP_PYTHON), version fake 1.0 \
+                 (setup installs 0.6.8)\n\
+                 \x20 setup's copy: not installed, would be in {}\n\
+                 \x20 node: found at {}\n",
+                fake.display(),
+                folder.display(),
+                h.node().display()
+            ),
+        )
+    );
+    let out = run_not_installed(&m.store(), &h.r, &["doctor", "--json"], 0, &env);
+    assert_eq!(out.stderr, "");
+    assert_eq!(
+        out.stdout,
+        doctor_json(
+            &h.r,
+            &m,
+            foreign,
+            &PythonJson {
+                found: Some((&fake, "variable", "fake 1.0")),
+                reason: None,
+                setup: Some((&folder, false)),
+                node: Some(h.node()),
+            },
+        )
+    );
+    assert_eq!(beside(&m.stores), files);
+    assert_eq!(std::fs::read_to_string(m.store()).unwrap(), junk);
+    assert_eq!(std::fs::read(m.deps_file()).unwrap(), deps_bytes);
+    assert_eq!(h.fake_runs(), 0);
+}
+
+/// Outside a repository `doctor` fails with exit 1 before anything else, in text or
+/// JSON: nothing on stdout, the folder named as given, no file made.
+#[test]
+fn doctor_outside_a_repository_fails_naming_the_folder() {
+    let m = Machine::new();
+    let outside = tempfile::tempdir().unwrap();
+    for json in [false, true] {
+        let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+        cmd.env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
+            .env("LEYLINE_HOME", &m.home)
+            .env("PATH", &m.bin)
+            .arg("-C")
+            .arg(outside.path())
+            .arg("--store")
+            .arg(m.store())
+            .arg("doctor");
+        if json {
+            cmd.arg("--json");
+        }
+        let out = cmd.assert().code(1).get_output().clone();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "", "{json}");
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            format!(
+                "leyline: not a git repository: {}\n",
+                outside.path().display()
+            ),
+            "{json}"
+        );
+        assert_eq!(beside(&m.stores), Vec::<String>::new());
+        assert_eq!(m.user_folder(), Vec::<String>::new());
+    }
+}
+
+/// The four lines `setup` says when it installs the copy into the user's folder of `m`
+/// with `installer`, in order.
+fn setup_lines(m: &Machine, installer: &Path) -> Vec<String> {
+    let folder = m.folder();
+    vec![
+        format!("installing scip-python 0.6.8 into {}", folder.display()),
+        format!(
+            "running npm ci --ignore-scripts --no-audit --no-fund ({}) in a new folder \
+             beside it: npm fetches what its files list, from where its own configuration says",
+            installer.display()
+        ),
+        "checking scip-python 0.6.8 on a one-file tree".to_string(),
+        format!("scip-python 0.6.8: installed in {}", folder.display()),
+    ]
+}
+
+/// What the user's folder holds once `setup` has put the copy in place: the copy, and
+/// the lock beside it.
+const INSTALLED: [&str; 4] = [
+    "indexers",
+    "indexers/python",
+    "indexers/python/.scip-python-0.6.8.lock",
+    "indexers/python/scip-python-0.6.8",
+];
+
+/// `setup` says each line, in order, then what it did; it says nothing on stderr, exits
+/// 0, runs the installer once and leaves the copy and its lock in the user's folder.
+#[test]
+fn setup_says_each_line_then_what_it_did_and_leaves_the_copy() {
+    let m = Machine::new();
+    let installer = common::stand_in_installer(&m.bin, "0.6.8", &m.bin);
+    let out = common::run_setup(&m.home, &installer, &m.stores, 0, &[], &[]);
+    assert_eq!(out.stderr, "");
+    let lines: Vec<&str> = out.stdout.split_inclusive('\n').collect();
+    let expected: Vec<String> = setup_lines(&m, &installer)
+        .into_iter()
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(lines, expected);
+    assert_eq!(common::installs(&m.bin), 1);
+    assert_eq!(m.user_folder(), INSTALLED);
+    let program = common::program_at(&common::setup_copy(&m.home).1);
+    assert!(program.is_some_and(|p| p.is_file()));
+}
+
+/// An installer that fails ends `setup` with exit 1 after the two lines said before it
+/// ran: its last line is the reason, and the new folder is gone, the folder it was made
+/// in left.
+#[test]
+fn setup_whose_installer_fails_says_why_after_its_two_lines() {
+    let m = Machine::new();
+    let failing = sorcerer_leyline_testkit::StandIn::new(&m.bin, "failing")
+        .stderr("npm ERR! the registry cannot be reached\n")
+        .exit(1)
+        .write();
+    let out = common::run_setup(&m.home, &failing, &m.stores, 1, &[], &[]);
+    let lines: Vec<&str> = out.stdout.split_inclusive('\n').collect();
+    let expected: Vec<String> = setup_lines(&m, &failing)[..2]
+        .iter()
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(lines, expected);
+    assert_eq!(
+        out.stderr,
+        "leyline: scip-python could not be installed: npm ERR! the registry cannot be \
+         reached.\n"
+    );
+    assert_eq!(m.user_folder(), ["indexers", "indexers/python"]);
+}
+
+/// With no user's folder to be told, `setup` fails with exit 1 before any line, and
+/// runs nothing.
+#[test]
+fn setup_with_no_home_fails_before_any_line() {
+    let m = Machine::new();
+    let installer = common::stand_in_installer(&m.bin, "0.6.8", &m.bin);
+    let mut remove = vec!["LEYLINE_HOME"];
+    remove.extend(sorcerer_leyline_platform::testing::user_cache_vars());
+    remove.extend(
+        sorcerer_leyline_platform::testing::user_home_vars(Path::new(""))
+            .iter()
+            .map(|(name, _)| *name),
+    );
+    let out = common::run_setup(&m.home, &installer, &m.stores, 1, &[], &remove);
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        "leyline: cannot tell where to install, as HOME is unset or not absolute; set \
+         LEYLINE_HOME to a folder.\n"
+    );
+    assert_eq!(common::installs(&m.bin), 0);
+    assert_eq!(m.user_folder(), Vec::<String>::new());
+}
+
+/// `setup` whose stdout is a pipe whose reader is gone before the first line: the
+/// installer still runs and the copy is put in place, as the lines are not what it waits
+/// on; then `setup` ends as a write that failed so ends a command: quietly with exit 0
+/// when the system calls it a broken pipe, else saying so with exit 1. The system's words
+/// and kind are read by writing into such a pipe here.
+#[test]
+fn setup_whose_reader_is_gone_installs_and_ends_as_a_failed_write_ends() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let why = writer.write_all(b"x").unwrap_err();
+    let m = Machine::new();
+    let installer = common::stand_in_installer(&m.bin, "0.6.8", &m.bin);
+    let path = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+        .env_remove("LEYLINE_SCIP_PYTHON")
+        .env("LEYLINE_HOME", &m.home)
+        .env("PATH", path.path())
+        .env("LEYLINE_NODE", &m.node)
+        .env("LEYLINE_NPM", &installer)
+        .current_dir(&m.stores)
+        .arg("setup")
+        .stdin(Stdio::null())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    let status = child.wait().unwrap();
+    if why.kind() == std::io::ErrorKind::BrokenPipe {
+        assert_eq!((status.code(), stderr.as_str()), (Some(0), ""));
+    } else {
+        assert_eq!(
+            (status.code(), stderr),
+            (Some(1), format!("leyline: cannot write output: {why}\n"))
+        );
+    }
+    assert_eq!(common::installs(&m.bin), 1);
+    assert_eq!(m.user_folder(), INSTALLED);
+}
