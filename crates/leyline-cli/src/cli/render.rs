@@ -4,6 +4,7 @@ use serde::Serialize;
 use sorcerer_leyline_history::DefAt;
 use sorcerer_leyline_lang::address;
 
+use crate::adapters::json_text::json_text;
 use crate::domain::clean::clean;
 use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::folder_keys::FolderKeys;
@@ -351,14 +352,7 @@ pub(crate) fn thousands(n: u64) -> String {
 
 /// A command's answer as two-space indented JSON with a trailing newline.
 pub(crate) fn json<T: Serialize>(value: &T) -> Result<String, Error> {
-    pretty(value).map_err(|why| Error::AnswerNotSerialised { why })
-}
-
-/// Two-space indented JSON with a trailing newline.
-pub(crate) fn pretty<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
-    let mut s = serde_json::to_string_pretty(value)?;
-    s.push('\n');
-    Ok(s)
+    json_text(value).map_err(|why| Error::AnswerNotSerialised { why })
 }
 
 /// One line per definition: address, kind, short shape, `partial`; columns padded.

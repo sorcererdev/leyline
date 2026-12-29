@@ -8,10 +8,10 @@ use sorcerer_leyline_city::domain::page::page;
 use crate::adapters::city_description::{Asked, described};
 use crate::adapters::disk_pages::{Written, pages_dir, write_both};
 use crate::adapters::env::{Env, GlobalOptions};
+use crate::adapters::json_text::json_text;
 use crate::adapters::live::{self, Handed, Stopping, Watch};
 use crate::cli::failure::{Failure, words};
 use crate::cli::format::Format;
-use crate::cli::render::pretty;
 use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
 use crate::domain::clean::clean;
 use crate::error::Error;
@@ -31,7 +31,7 @@ pub(crate) fn run(
 ) -> Result<String, Failure> {
     let mut env = Env::new(global)?;
     let description = described(&mut env, a, b, asked)?;
-    let text = pretty(&description).map_err(|why| Error::DescriptionNotSerialised { why })?;
+    let text = json_text(&description).map_err(|why| Error::DescriptionNotSerialised { why })?;
     match format {
         Format::Json => Ok(text),
         Format::Text => {
