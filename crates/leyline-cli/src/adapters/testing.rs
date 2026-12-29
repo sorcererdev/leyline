@@ -1,13 +1,13 @@
 //! For the use cases' tests: notes that keep what they are told, and a bench that wires a
 //! testkit repository and a store in a folder of its own into what a use case reads.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use sorcerer_leyline_deps::domain::tree::{Ran, ToRun};
+use sorcerer_leyline_deps::domain::tree::{Ran, RunKind, ToRun};
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_deps::{DepsConfig, Found, FoundBy, RunFailure, Unavailable};
 use sorcerer_leyline_history::ports::repository::Repository;
@@ -18,8 +18,10 @@ use sorcerer_leyline_history::{
 use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
+use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::{Env, GlobalOptions};
 use crate::ports::asking::Asking;
+use crate::ports::clock::Clock;
 use crate::ports::deps_file::DepsFile;
 use crate::ports::indexers::Indexers;
 use crate::ports::notes::{IndexerRun, Notes};
@@ -202,10 +204,13 @@ impl Indexers for HeardIndexers<'_> {
 /// A workplace for a use case's test that touches no disk and starts no program: it says
 /// among the notes when its lock is taken (`lock`) and dropped (`release`), each run
 /// (`run`) and each error output kept (`keep_errors`). A run hands back `index` when it
-/// is `Ok`, else fails for its reason with an error output, naming no file.
+/// is `Ok`, else fails for its reason with an error output, naming no file; a run on a
+/// tree with edits laid over it hands back `edited` instead, when there is one.
 pub(crate) struct PretendWorkplace<'h> {
     pub(crate) heard: &'h Heard,
     pub(crate) index: Result<Vec<u8>, Unavailable>,
+    /// What a run on an edited tree hands back, when it is not `index`.
+    pub(crate) edited: Option<Vec<u8>>,
     /// The paths the export would hold.
     pub(crate) exported: BTreeSet<String>,
 }
@@ -227,9 +232,13 @@ impl<'h> Workplace for PretendWorkplace<'h> {
         Ok(PretendLock(self.heard))
     }
 
-    fn run(&self, _run: &ToRun<'_>) -> Result<Ran, Unavailable> {
+    fn run(&self, run: &ToRun<'_>) -> Result<Ran, Unavailable> {
         self.heard.hear("run".to_string());
-        let result = self.index.clone().map_err(|why| RunFailure {
+        let index = match (&self.edited, run.kind) {
+            (Some(edited), RunKind::Edited) => Ok(edited.clone()),
+            _ => self.index.clone(),
+        };
+        let result = index.map_err(|why| RunFailure {
             why,
             named: None,
             tail: b"it failed\n".to_vec(),
@@ -271,10 +280,17 @@ impl<'h> HeardHalf<'h> {
             workplace: PretendWorkplace {
                 heard,
                 index,
+                edited: None,
                 exported: exported.iter().map(|path| path.to_string()).collect(),
             },
             indexers: HeardIndexers(heard),
         }
+    }
+
+    /// The same half, whose workplace hands back `index` for a run on an edited tree.
+    pub(crate) fn edited(mut self, index: Vec<u8>) -> HeardHalf<'h> {
+        self.workplace.edited = Some(index);
+        self
     }
 
     /// What a use case asks the half through, lent for one call.
@@ -464,5 +480,81 @@ impl TypedPaths for HeardPaths<'_> {
             }),
             path => Ok(path.to_string()),
         }
+    }
+}
+
+/// A clock for a use case's test: each read is said among the notes (`now`), and the n-th
+/// read is n squared milliseconds after the first moment, so that each span between two
+/// reads is its own: the first two reads are 3 ms apart, the third and fourth 7 ms.
+pub(crate) struct HeardClock<'h> {
+    heard: &'h Heard,
+    start: Instant,
+    reads: Cell<u64>,
+}
+
+impl<'h> HeardClock<'h> {
+    /// A clock not yet read, that says its reads to `heard`.
+    pub(crate) fn new(heard: &'h Heard) -> HeardClock<'h> {
+        HeardClock {
+            heard,
+            start: Instant::now(),
+            reads: Cell::new(0),
+        }
+    }
+}
+
+impl Clock for HeardClock<'_> {
+    fn now(&self) -> Instant {
+        self.heard.hear("now".to_string());
+        let n = self.reads.get() + 1;
+        self.reads.set(n);
+        self.start + Duration::from_millis(n * n)
+    }
+}
+
+/// The working folder of a bench on the disk, for a use case's test that reads and writes
+/// it: every call is the disk's, and each is said among the notes first, as
+/// [`HeardFolder`] says its own (`read_on`, `inputs_changed`, `file_bytes PATH`,
+/// `link_on_the_way PATH`, `write_all` then the paths written).
+pub(crate) struct HeardDisk<'h> {
+    pub(crate) heard: &'h Heard,
+    pub(crate) disk: DiskFolder<'h>,
+}
+
+impl WorkingFolder for HeardDisk<'_> {
+    fn read_on(&self, base: &CommitId) -> Result<Folder, crate::error::Error> {
+        self.heard
+            .hear(format!("read_on {}", &base.0.to_hex()[..12]));
+        self.disk.read_on(base)
+    }
+
+    fn inputs_changed(
+        &self,
+        base: &CommitId,
+        shown: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<String>, crate::error::Error> {
+        self.heard
+            .hear(format!("inputs_changed {}", &base.0.to_hex()[..12]));
+        self.disk.inputs_changed(base, shown)
+    }
+
+    fn file_bytes(&self, path: &str) -> std::io::Result<Vec<u8>> {
+        self.heard.hear(format!("file_bytes {path}"));
+        self.disk.file_bytes(path)
+    }
+
+    fn link_on_the_way(&self, path: &str) -> Option<String> {
+        self.heard.hear(format!("link_on_the_way {path}"));
+        self.disk.link_on_the_way(path)
+    }
+
+    fn write_all(
+        &self,
+        head: &BTreeMap<String, Vec<u8>>,
+        edited: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), WriteFailure> {
+        let paths: Vec<&str> = edited.keys().map(String::as_str).collect();
+        self.heard.hear(format!("write_all {}", paths.join(" ")));
+        self.disk.write_all(head, edited)
     }
 }

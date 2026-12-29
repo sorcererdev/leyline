@@ -5,43 +5,43 @@
 //! The rules are the domain's (`domain/rename/lists.rs`); here are the reads they are
 //! given, each where it was made before.
 
-use sorcerer_leyline_deps::NotCovered;
-use sorcerer_leyline_history::{CommitId, Folder};
+use sorcerer_leyline_deps::domain::tree::NotCovered;
+use sorcerer_leyline_history::domain::folder::Folder;
+use sorcerer_leyline_history::domain::git::CommitId;
+use sorcerer_leyline_history::ports::repository::Repository;
 
-use crate::adapters::env::Env;
-use crate::cli::failure::Failure;
 use crate::domain::rename::lists::{
     Lists, OtherFile, Renaming, in_the_language, not_analysed, not_listed, not_settled,
     of_the_language, other_file, outside_the_family, searched, stubs, uncommitted_in, unparsed_in,
 };
 use crate::domain::reports::rename::NotSettled;
 use crate::error::Error;
+use crate::ports::reading::RepoView;
 use crate::ports::working_folder::WorkingFolder;
 
-/// What the lists are drawn from; `F` is the working folder on the disk.
-pub struct Sources<'a, F> {
-    pub env: &'a Env,
-    pub commit: &'a CommitId,
+/// What the lists are drawn from; `F` is the working folder.
+pub(super) struct Sources<'a, F> {
+    pub(super) commit: &'a CommitId,
     /// The rename and what HEAD's index says, as the rules take them.
-    pub renaming: Renaming<'a>,
+    pub(super) renaming: Renaming<'a>,
     /// The files of the language the indexer was not shown, and why.
-    pub not_covered: &'a [NotCovered],
-    pub folder: &'a Folder,
+    pub(super) not_covered: &'a [NotCovered],
+    pub(super) folder: &'a Folder,
     /// What the folder's reading did not keep is read again from it.
-    pub on_disk: &'a F,
-    pub new: &'a str,
+    pub(super) on_disk: &'a F,
+    pub(super) new: &'a str,
 }
 
 /// The three lists of what renaming `from.renaming.members` does not update.
-pub fn lists<F: WorkingFolder>(from: &Sources<F>) -> Result<Lists, Failure> {
+pub(super) fn lists<R: Repository, N, F: WorkingFolder>(
+    view: &RepoView<'_, R, N>,
+    from: &Sources<F>,
+) -> Result<Lists, Error> {
     let renaming = &from.renaming;
-    let listing = from
-        .env
-        .repo
-        .files_at(from.commit, &from.env.options.ignore)?;
+    let listing = view.repo.files_at(from.commit, &view.options.ignore)?;
     let mut not_settled = not_settled(renaming)?;
     not_settled.extend(outside_the_family(renaming));
-    not_settled.extend(uncommitted(from)?);
+    not_settled.extend(uncommitted(view, from)?);
 
     let mut mentions = in_the_language(renaming);
     let mut files_not_read = Vec::new();
@@ -53,7 +53,7 @@ pub fn lists<F: WorkingFolder>(from: &Sources<F>) -> Result<Lists, Failure> {
             OtherFile::Left => {}
             OtherFile::NotRead(not_read) => files_not_read.push(not_read),
             OtherFile::Searched { over } => {
-                let bytes = from.env.repo.read_blob(&file.blob)?;
+                let bytes = view.repo.read_blob(&file.blob)?;
                 match searched(&file.path, &bytes, over, renaming.old) {
                     Ok(found) => mentions.extend(found),
                     Err(not_read) => files_not_read.push(not_read),
@@ -61,7 +61,7 @@ pub fn lists<F: WorkingFolder>(from: &Sources<F>) -> Result<Lists, Failure> {
             }
         }
     }
-    let ignore = &from.env.options.ignore;
+    let ignore = &view.options.ignore;
     files_not_read.extend(not_listed(renaming.places, &listing.files, ignore));
     files_not_read.extend(not_analysed(from.not_covered));
     files_not_read.extend(stubs(renaming, &read));
@@ -72,9 +72,12 @@ pub fn lists<F: WorkingFolder>(from: &Sources<F>) -> Result<Lists, Failure> {
 /// no edit: in each file changed or new, each identifier leaf spelled as the old name or
 /// as the new one; each file held or broken for a syntax error that holds either word
 /// as a whole word, as one item with no line.
-fn uncommitted<F: WorkingFolder>(from: &Sources<F>) -> Result<Vec<NotSettled>, Failure> {
+fn uncommitted<R, N, F: WorkingFolder>(
+    view: &RepoView<'_, R, N>,
+    from: &Sources<F>,
+) -> Result<Vec<NotSettled>, Error> {
     let language = from.renaming.tree.language;
-    let seconds = from.env.options.file_budget_seconds;
+    let seconds = view.options.file_budget_seconds;
     let words = [from.renaming.old, from.new];
     let mut out = Vec::new();
     for change in from.folder.changes() {

@@ -434,6 +434,7 @@ mod tests {
         let workplace = PretendWorkplace {
             heard: &heard,
             index,
+            edited: None,
             exported: BTreeSet::from(["a.py".to_string(), "b.py".to_string()]),
         };
         let indexers = HeardIndexers(&heard);
