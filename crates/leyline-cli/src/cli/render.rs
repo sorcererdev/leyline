@@ -335,63 +335,6 @@ pub(crate) struct DupeExactJson {
     pub(crate) level: &'static str,
 }
 
-#[derive(Serialize)]
-pub(crate) struct DoctorJson {
-    /// The git common directory.
-    pub(crate) repository: String,
-    pub(crate) store: FileStateJson,
-    pub(crate) dependency_file: FileStateJson,
-    /// Every language, in name order.
-    pub(crate) languages: Vec<DoctorLanguageJson>,
-}
-
-/// A file's path and what is there: `absent`, `schema N` or `not a Leyline store`.
-#[derive(Serialize)]
-pub(crate) struct FileStateJson {
-    pub(crate) path: String,
-    pub(crate) state: String,
-}
-
-/// A language's indexer, as found: where, which way and its version, else why not
-/// (`reason`); `setup`'s copy; and each helper.
-#[derive(Serialize)]
-pub(crate) struct DoctorLanguageJson {
-    pub(crate) language: String,
-    /// Null when the language has no indexer.
-    pub(crate) indexer: Option<String>,
-    /// The program's path; null unless found.
-    pub(crate) found: Option<String>,
-    /// Which way it was found: `variable`, `setup` or `path`; null unless found.
-    pub(crate) found_by: Option<&'static str>,
-    pub(crate) version: Option<String>,
-    /// The version `setup` installs; null when the language has no recipe.
-    pub(crate) pinned: Option<String>,
-    /// Null when found: `no indexer`; `unavailable: REASON` when it or a helper was not
-    /// found or its variable names what cannot be run; or `failed: REASON` when it was
-    /// found but did not give its version.
-    pub(crate) reason: Option<String>,
-    /// `setup`'s copy: null when the language has no recipe or no user's folder can be
-    /// told.
-    pub(crate) setup: Option<DoctorSetupJson>,
-    /// Each helper, in the order of the data file; null when the language has no
-    /// indexer.
-    pub(crate) helpers: Option<Vec<DoctorHelperJson>>,
-}
-
-/// Where `setup`'s copy goes, and whether a whole copy is there.
-#[derive(Serialize)]
-pub(crate) struct DoctorSetupJson {
-    pub(crate) folder: String,
-    pub(crate) installed: bool,
-}
-
-/// A helper and where it was found; `found` is null when it was not.
-#[derive(Serialize)]
-pub(crate) struct DoctorHelperJson {
-    pub(crate) program: String,
-    pub(crate) found: Option<String>,
-}
-
 /// `n` with `,` between each group of three digits: `1,234,567`.
 pub(crate) fn thousands(n: u64) -> String {
     let digits = n.to_string();

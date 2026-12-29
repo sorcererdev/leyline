@@ -7,6 +7,7 @@ pub(crate) mod copies;
 pub(crate) mod defs;
 pub(crate) mod deps_half;
 pub(crate) mod diff;
+pub(crate) mod doctor;
 pub(crate) mod dupes;
 pub(crate) mod index;
 pub(crate) mod index_history;

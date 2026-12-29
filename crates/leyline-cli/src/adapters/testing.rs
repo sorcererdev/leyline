@@ -3,26 +3,32 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use sorcerer_leyline_deps::domain::tree::{Ran, RunKind, ToRun};
 use sorcerer_leyline_deps::ports::workplace::Workplace;
-use sorcerer_leyline_deps::{DepsConfig, Found, FoundBy, RunFailure, Unavailable};
+use sorcerer_leyline_deps::{
+    DepsConfig, Found, FoundBy, Helper, RunFailure, SetupConfig, Unavailable,
+};
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::{
     BlobId, Change, CommitId, CommitInfo, Error, Folder, HistorySummary, IgnoreSet, IndexSummary,
     Repo, TreeListing,
 };
+use sorcerer_leyline_lang::Language;
 use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
 use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::{Env, GlobalOptions};
+use crate::domain::reports::doctor::{CopyState, SetupCopy};
 use crate::ports::asking::Asking;
 use crate::ports::clock::Clock;
 use crate::ports::deps_file::DepsFile;
+use crate::ports::environment::Environment;
 use crate::ports::indexers::Indexers;
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
@@ -191,8 +197,10 @@ impl DepsFile for HeardDepsFile<'_> {
     }
 }
 
-/// Indexers for a use case's test: every indexer is found, with the version `fake 1.0`,
-/// and each ask is said among the notes (`find`). Nothing is run to find it.
+/// Indexers for a use case's test: every indexer is found, with the version `fake 1.0`;
+/// every helper is found, as `pretend-NAME`; `setup`'s copy is in the folder `copy` of
+/// the user's folder, not installed. Each ask is said among the notes (`find`, `helper
+/// NAME`, `setup_copy INDEXER VERSION in HOME`). Nothing is run or looked at to answer.
 pub(crate) struct HeardIndexers<'h>(pub(crate) &'h Heard);
 
 impl Indexers for HeardIndexers<'_> {
@@ -204,6 +212,61 @@ impl Indexers for HeardIndexers<'_> {
             helpers: Vec::new(),
             by: FoundBy::Variable,
         })
+    }
+
+    fn helper(
+        &self,
+        helper: &Helper,
+        _env: &dyn Fn(&str) -> Option<OsString>,
+        _path: Option<&OsStr>,
+    ) -> Option<PathBuf> {
+        self.0.hear(format!("helper {}", helper.program));
+        Some(PathBuf::from(format!("pretend-{}", helper.program)))
+    }
+
+    fn setup_copy(
+        &self,
+        home: &Path,
+        _language: &'static Language,
+        config: &DepsConfig,
+        recipe: &SetupConfig,
+    ) -> SetupCopy {
+        self.0.hear(format!(
+            "setup_copy {} {} in {}",
+            config.indexer,
+            recipe.version,
+            home.display()
+        ));
+        SetupCopy {
+            folder: home.join("copy"),
+            installed: CopyState::NotInstalled,
+        }
+    }
+}
+
+/// An environment for a use case's test: no variable is set, and the user's folder is
+/// `home`. Each ask is said among the notes (`var NAME`, `user_folder`).
+pub(crate) struct HeardEnvironment<'h> {
+    heard: &'h Heard,
+    home: Option<PathBuf>,
+}
+
+impl<'h> HeardEnvironment<'h> {
+    /// The environment whose user's folder is `home`, saying its asks to `heard`.
+    pub(crate) fn new(heard: &'h Heard, home: Option<PathBuf>) -> HeardEnvironment<'h> {
+        HeardEnvironment { heard, home }
+    }
+}
+
+impl Environment for HeardEnvironment<'_> {
+    fn var(&self, name: &str) -> Option<OsString> {
+        self.heard.hear(format!("var {name}"));
+        None
+    }
+
+    fn user_folder(&self) -> Option<PathBuf> {
+        self.heard.hear("user_folder".to_string());
+        self.home.clone()
     }
 }
 

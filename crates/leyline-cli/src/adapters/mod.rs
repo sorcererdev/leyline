@@ -9,6 +9,7 @@ pub(crate) mod env;
 pub(crate) mod found_indexers;
 pub(crate) mod half_words;
 pub(crate) mod live;
+pub(crate) mod process_environment;
 pub(crate) mod rename_write;
 pub(crate) mod sqlite_deps_file;
 pub(crate) mod sqlite_store_file;

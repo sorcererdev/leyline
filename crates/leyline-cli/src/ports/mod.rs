@@ -3,6 +3,7 @@
 pub(crate) mod asking;
 pub(crate) mod clock;
 pub(crate) mod deps_file;
+pub(crate) mod environment;
 pub(crate) mod indexers;
 pub(crate) mod notes;
 pub(crate) mod reading;
