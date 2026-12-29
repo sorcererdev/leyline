@@ -633,10 +633,10 @@ fn interruptible_here(command: &mut std::process::Command) {
 /// A program hears the two alike when it handles every control event, as a handler set
 /// with `SetConsoleCtrlHandler` does (the `ctrlc` crate's does); one without a handler is
 /// ended by either. The child receives it, and what it started plainly; what it started
-/// through [`crate::process::start`] leads a group of its own and does not. It answers an error, and
-/// sends nothing, when the child has ended (its id then names no group, and an event sent
-/// to no group would reach every process of the console), and the system's error when the
-/// event cannot be sent (as when the test has no console).
+/// through [`crate::process::start`] leads a group of its own and does not. It answers an
+/// error, and sends nothing, when the child has ended (its id then names no group, and an
+/// event sent to no group would reach every process of the console), and the system's
+/// error when the event cannot be sent (as when the test has no console).
 ///
 /// Example: `interrupt(&child)?`, then `child.wait()` gives how the child ended on it.
 pub fn interrupt(child: &std::process::Child) -> io::Result<()> {

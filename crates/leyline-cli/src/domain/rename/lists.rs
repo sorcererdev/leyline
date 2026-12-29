@@ -278,9 +278,9 @@ fn holder(file: &ParsedFile, path: &str, at: usize) -> String {
 }
 
 /// At HEAD, the places `users` gives as not settled for each member, except those that
-/// hold an edit, each with its reason; then each place of `from.unedited` not among them, under its own text. A
-/// member the table of names lacks is an internal fault: the list would leave out what
-/// it was not asked of.
+/// hold an edit, each with its reason; then each place of `from.unedited` not among them,
+/// under its own text. A member the table of names lacks is an internal fault: the list
+/// would leave out what it was not asked of.
 pub(crate) fn not_settled(from: &Renaming) -> Result<Vec<NotSettled>, Error> {
     let places = from.places;
     let mut seen: BTreeSet<(String, usize)> = BTreeSet::new();

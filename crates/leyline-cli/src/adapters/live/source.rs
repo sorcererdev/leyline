@@ -3,14 +3,16 @@
 //!
 //! What [`Disk`] keeps of its watches, and when each changes:
 //!
-//! | Field     | What it holds                                         | When it changes |
-//! |-----------|-------------------------------------------------------|-----------------|
-//! | `whole`   | the root, when the tree is watched once, whole        | never, once made |
-//! | `kept`    | the places watched whatever the walk finds            | never, once made |
-//! | `watched` | the walked directories with a watch of their own      | at each good reading; emptied when a directory goes, events are lost, or the wide watch ends |
-//! | `wide`    | whether the root is watched with its subdirectories   | set by a reading that failed; cleared by the next good one |
-//! | `pending` | whether a directory newly watched may hold a change no event will say | set by a reading that watched one; cleared by the next wait |
-//! | `lost`    | why the disk can no longer follow the folder          | set once, when the system's limit refuses a walked directory |
+//! - `whole`: the root, when the tree is watched once, whole. Never changes, once made.
+//! - `kept`: the places watched whatever the walk finds. Never changes, once made.
+//! - `watched`: the walked directories with a watch of their own. Changes at each good
+//!   reading; emptied when a directory goes, events are lost, or the wide watch ends.
+//! - `wide`: whether the root is watched with its subdirectories. Set by a reading that
+//!   failed; cleared by the next good one.
+//! - `pending`: whether a directory newly watched may hold a change no event will say.
+//!   Set by a reading that watched one; cleared by the next wait.
+//! - `lost`: why the disk can no longer follow the folder. Set once, when the system's
+//!   limit refuses a walked directory.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

@@ -1,6 +1,6 @@
-//! `setup`: each language's pinned indexer installed into the user's folder, in name
-//! order, saying each line as it goes (design 6.2). The only command that installs or
-//! fetches anything; it needs no repository.
+//! `setup`: each language's pinned indexer installed into the user's folder, in the
+//! request's order, saying each line as it goes (design 6.2). The only command that
+//! installs or fetches anything; it needs no repository.
 
 use sorcerer_leyline_deps::domain::config::{DepsConfig, SetupConfig, config_of, setup_of};
 use sorcerer_leyline_lang::domain::registry::Language;
@@ -17,7 +17,8 @@ pub(crate) struct Request {
 }
 
 /// Tells the user's folder, then, for each of the request's languages with a recipe, in
-/// its order, installs and proves its indexer, each line the installer gives said before its step,
+/// the request's order (the command line fills it from the registry in name order),
+/// installs and proves its indexer, each line the installer gives said before its step,
 /// then what was done. Stops at the first that cannot be installed. Once a line could
 /// not be written (asked after each language's last line), stops there, what was
 /// installed left in place: with nothing more to say when the reader went away, else
