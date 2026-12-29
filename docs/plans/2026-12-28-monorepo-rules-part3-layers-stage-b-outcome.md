@@ -71,7 +71,8 @@ sorted, and part 3 is done.
     and where it lives, and the ports. `README.md` names the library.
 
 In figures, before this document: 119 commits on the branch, 183 files changed, 25,281
-lines added and 9,255 removed. Outside the command-line crate, 31 files changed, most by a few lines.
+lines added and 9,255 removed. Outside the command-line crate, 31 files changed, most
+by a few lines.
 
 ## What did not change
 
