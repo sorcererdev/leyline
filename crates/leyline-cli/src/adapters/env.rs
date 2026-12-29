@@ -231,8 +231,9 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
 }
 
 /// What the dependency half makes for a tree in the directory of the dependency file
-/// beside `store_path`, for a reading of the working folder of `repo` to pass over
-/// (the plan's call 14): `None` when that directory is not inside the working tree.
+/// beside `store_path`, for a reading of the working folder of `repo` to pass over, so
+/// that what the half makes there while it runs is not read as a file of the folder:
+/// `None` when that directory is not inside the working tree.
 fn engine_made(repo: &Repo, store_path: &Path) -> Option<sorcerer_leyline_history::EngineMade> {
     let dir = resolved(&deps_dir_of(store_path));
     let root = sorcerer_leyline_platform::paths::canonical(&repo.work_dir()?).ok()?;

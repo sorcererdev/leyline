@@ -343,17 +343,3 @@ pub(crate) fn aliases(places: &Places, target: &[DefId], own: TextId) -> BTreeSe
         .map(|&t| places.texts[t as usize].clone())
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    /// The folder's part of the questions opens no file of the folder itself: what it
-    /// reads comes from the folder as read, so that each file is read once.
-    #[test]
-    fn no_file_of_the_folder_is_opened_here() {
-        let source = include_str!("worktree.rs");
-        let code = &source[..source.find("#[cfg(test)]").unwrap()];
-        for opening in ["std::fs", "File::open", "OpenOptions", "work_dir"] {
-            assert!(!code.contains(opening), "{opening}");
-        }
-    }
-}

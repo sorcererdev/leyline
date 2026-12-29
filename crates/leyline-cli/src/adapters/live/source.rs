@@ -55,11 +55,13 @@ pub(crate) trait Source {
 /// The suffixes of the files SQLite keeps beside a database.
 const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 
-/// The disk: the only source. What counts is what a watch of these places would hear:
-/// the directories the engine's last walk entered, each without its subdirectories; and,
-/// whatever the walk found, the root of the working tree and the shared `info`
-/// directory, each without its subdirectories, this worktree's `HEAD`, the shared
-/// `packed-refs`, the engine's ignore file, and everything under the shared `refs`.
+/// The disk, read and watched: the source the answering thread follows (the thread that
+/// has the indexer run reads the disk unwatched, `Unwatched` in `reach.rs`). What counts
+/// is what a watch of these places would hear: the directories the engine's last walk
+/// entered, each without its subdirectories; and, whatever the walk found, the root of
+/// the working tree and the shared `info` directory, each without its subdirectories,
+/// this worktree's `HEAD`, the shared `packed-refs`, the engine's ignore file, and
+/// everything under the shared `refs`.
 ///
 /// How it is heard depends on notify's backend, read at run time. Where the backend
 /// watches a tree natively (FSEvents, Windows'), the working tree is watched once with

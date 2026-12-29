@@ -143,10 +143,7 @@ where
 }
 
 /// The author time of the commit of each of `events`, in seconds since the epoch.
-pub(crate) fn times<S: LineageStore>(
-    store: &S,
-    events: &[Event],
-) -> Result<BTreeMap<Oid, i64>, Error> {
+fn times<S: LineageStore>(store: &S, events: &[Event]) -> Result<BTreeMap<Oid, i64>, Error> {
     let mut times: BTreeMap<Oid, i64> = BTreeMap::new();
     for e in events {
         if !times.contains_key(&e.commit) {
