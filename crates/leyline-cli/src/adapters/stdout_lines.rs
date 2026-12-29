@@ -39,17 +39,19 @@ impl Said for StdoutLines {
     }
 
     /// Once a line could not be written: [`Ended::ReaderGone`] when the reader closed
-    /// standard output (`| head -1`), else [`Ended::NotWritten`] with the error, handed
-    /// over once (an error of the same kind is kept in its place, so nothing more is
-    /// written).
+    /// standard output (`| head -1`), else [`Ended::NotWritten`] with an error of the
+    /// same kind and the same words. The error itself stays where it is, so nothing more
+    /// is written and each asking is told the same.
     fn ended(&self) -> Option<Ended> {
-        let mut error = self.error.borrow_mut();
-        let kind = error.as_ref()?.kind();
-        if kind == std::io::ErrorKind::BrokenPipe {
+        let error = self.error.borrow();
+        let e = error.as_ref()?;
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
             return Some(Ended::ReaderGone);
         }
-        let why = error.replace(std::io::Error::from(kind));
-        Some(Ended::NotWritten(why.expect("the error, looked at above")))
+        Some(Ended::NotWritten(std::io::Error::new(
+            e.kind(),
+            e.to_string(),
+        )))
     }
 }
 
@@ -114,14 +116,32 @@ mod tests {
     }
 
     #[test]
-    fn a_write_that_fails_otherwise_is_handed_over_once_and_the_writing_stays_ended() {
+    fn a_write_that_fails_otherwise_is_told_alike_each_time_and_the_writing_stays_ended() {
         let (_, lines) = three_lines_into_room_for_one(std::io::ErrorKind::StorageFull);
+        let told = || match lines.ended() {
+            Some(Ended::NotWritten(why)) => (why.kind(), why.to_string()),
+            other => panic!("the failure to write, not {other:?}"),
+        };
+        let first = told();
+        assert_eq!(first.0, std::io::ErrorKind::StorageFull);
+        assert_eq!(
+            first.1,
+            std::io::Error::from(std::io::ErrorKind::StorageFull).to_string()
+        );
+        assert_eq!(told(), first);
+        assert!(StdoutLines::default().ended().is_none());
+    }
+
+    #[test]
+    fn the_words_handed_over_are_the_words_of_the_error_kept() {
+        let lines = StdoutLines::default();
+        let original = std::io::Error::from_raw_os_error(28);
+        let words = original.to_string();
+        *lines.error.borrow_mut() = Some(original);
         let Some(Ended::NotWritten(why)) = lines.ended() else {
             panic!("the failure to write")
         };
-        assert_eq!(why.kind(), std::io::ErrorKind::StorageFull);
-        assert!(matches!(lines.ended(), Some(Ended::NotWritten(_))));
-        assert!(StdoutLines::default().ended().is_none());
+        assert_eq!(why.to_string(), words);
     }
 
     #[test]

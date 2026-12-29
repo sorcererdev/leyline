@@ -298,7 +298,6 @@ fn cannot_listen(port: u16, why: &(dyn std::error::Error + Send + Sync)) -> Stri
     format!("cannot listen on 127.0.0.1:{port}: {why}")
 }
 
-/// What a command could not write on stdout, and why.
 /// `setup` with no user's folder to install into.
 const NO_HOME: &str = "leyline: cannot tell where to install, as HOME is unset or not absolute; \
                        set LEYLINE_HOME to a folder.";
@@ -335,6 +334,7 @@ fn cannot_install(indexer: &str, why: &InstallFailure) -> Failure {
     Failure { code: 1, message }
 }
 
+/// What a command could not write on stdout, and why.
 fn output_not_written(why: &std::io::Error) -> String {
     format!("cannot write output: {why}")
 }
