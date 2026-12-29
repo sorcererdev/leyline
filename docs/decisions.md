@@ -673,6 +673,60 @@ the engine's code did not change.
   crate's `tuning` feature.
 - The result: `docs/plans/2026-12-25-monorepo-rules-part3-layers-stage-a-outcome.md`.
 
+## After meeting the monorepo's rules, part 3, stage B, 28 December 2026
+
+- **The command-line crate is sorted into the five layers:** `domain`, `ports`,
+  `usecases`, `adapters` and `cli` under `crates/leyline-cli/src/`, with `lib.rs`,
+  `main.rs` and `error.rs` outside them. The seven crates the design names are sorted,
+  and the check refuses nothing in any. Part 3 is done.
+- **A command returns data and the command line renders it.** A use case has a request
+  and one function, takes its ports as type parameters with the repository first, and
+  holds no sentence, no `*Json` type and no `serde_json`. Every table, line, JSON shape
+  and failure's words are in `cli/`, with the exceptions named below.
+- **A failure is data.** `Error` in `src/error.rs` has no `Display`; its words and its
+  exit code are in `cli/failure.rs`.
+- **The lines a command says while it works are a port,** `Notes`, a method for each
+  thing that happened. Eleven ports were written for the command line, each for
+  something a use case needs that no library's port gives. Every method of every port
+  has a caller in a use case.
+- **`city --watch` is an adapter.** The command line hands it the function that words a
+  failure.
+- **The package has a library beside the program,** and exports one item,
+  `cli::main`. Everything else is `pub(crate)` or narrower, and a build that refuses
+  unused code passes.
+- **No answer moved.** Two fixed lists of commands on the three corpora, 306 without
+  an indexer and 347 with the real one, print the same bytes with the same exit codes
+  as on `main`. `crates/leyline-cli/tests/order.rs` is new and pins, for each command
+  and each class of failure, the whole of stderr, the exit code and the files beside
+  the store, on the three systems. No test file of `main` changed.
+- **Measured on macOS, before and after:** nothing is a tenth slower; the largest
+  difference is 3%.
+- **`Answer` is its own JSON shape.** The answer of the seven question commands is in
+  the domain and derives `Serialize`, where every other command maps a report to a
+  `*Json` type in `cli/`. It was not changed in this stage: a second type touches the
+  bytes of seven commands and is a task of its own, for the owner to want or not.
+- **The words of a dependency half that cannot be had are in an adapter,** because a
+  failure and a line on stderr both say them. The live city was handed the function
+  instead. One way for both is for the owner to choose.
+- **Three rules of commands are called from the wiring:** the refusals of `WORKTREE`,
+  the rule of the folder's commit and the root as no path. They must be decided before
+  the store is made. Each is a function of the domain with its own test.
+- **Lesson: a pin written on one system holds that system's words.** Two pins passed
+  on macOS and Linux and failed on Windows, where the program's name and a path's root
+  are written another way. A pin takes the system's words from the system at run time.
+- **Lesson: the order test comes before the cut, and it corrects the plan.** Three
+  times a pin showed that a step the plan put first comes after something a user can
+  observe. Each became a small port.
+- **Lesson: how long a file is held open is behaviour.** A cut that kept the dependency
+  file open longer would have left two log files beside the store at an interrupt.
+  Reading found it; no test had.
+- **Lesson: rules drift to where the data is.** Rules that must be decided before the
+  store is made ended in the wiring, which holds no store yet. Only the review of the
+  whole branch saw it.
+- **For the owner to confirm:** the build's thirty-one rulings and the nine
+  differences from the design and the plan, listed in the outcome.
+- The result: `docs/plans/2026-12-28-monorepo-rules-part3-layers-stage-b-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
