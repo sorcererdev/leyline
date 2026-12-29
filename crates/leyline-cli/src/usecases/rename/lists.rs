@@ -5,11 +5,9 @@
 //! The rules are the domain's (`domain/rename/lists.rs`); here are the reads they are
 //! given, each where it was made before.
 
-use sorcerer_leyline_deps::domain::tree::NotCovered;
-use sorcerer_leyline_history::domain::folder::Folder;
-use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::ports::repository::Repository;
 
+use super::Made;
 use crate::domain::rename::lists::{
     Lists, OtherFile, Renaming, in_the_language, not_analysed, not_listed, not_settled,
     of_the_language, other_file, outside_the_family, searched, stubs, uncommitted_in, unparsed_in,
@@ -19,29 +17,26 @@ use crate::error::Error;
 use crate::ports::reading::RepoView;
 use crate::ports::working_folder::WorkingFolder;
 
-/// What the lists are drawn from; `F` is the working folder.
-pub(super) struct Sources<'a, F> {
-    pub(super) commit: &'a CommitId,
-    /// The rename and what HEAD's index says, as the rules take them.
-    pub(super) renaming: Renaming<'a>,
-    /// The files of the language the indexer was not shown, and why.
-    pub(super) not_covered: &'a [NotCovered],
-    pub(super) folder: &'a Folder,
-    /// What the folder's reading did not keep is read again from it.
-    pub(super) on_disk: &'a F,
-    pub(super) new: &'a str,
-}
-
-/// The three lists of what renaming `from.renaming.members` does not update.
+/// The three lists of what renaming `made.members` does not update; what the folder's
+/// reading did not keep is read again from `on_disk`.
 pub(super) fn lists<R: Repository, N, F: WorkingFolder>(
     view: &RepoView<'_, R, N>,
-    from: &Sources<F>,
+    on_disk: &F,
+    made: &Made,
 ) -> Result<Lists, Error> {
-    let renaming = &from.renaming;
-    let listing = view.repo.files_at(from.commit, &view.options.ignore)?;
+    let renaming = &Renaming {
+        tree: made.tree,
+        places: made.places,
+        members: made.members,
+        family: &made.renamed.family,
+        edits: &made.renamed.edits,
+        unedited: &made.renamed.unedited,
+        old: &made.renamed.old,
+    };
+    let listing = view.repo.files_at(made.head, &view.options.ignore)?;
     let mut not_settled = not_settled(renaming)?;
     not_settled.extend(outside_the_family(renaming));
-    not_settled.extend(uncommitted(view, from)?);
+    not_settled.extend(uncommitted(view, on_disk, made)?);
 
     let mut mentions = in_the_language(renaming);
     let mut files_not_read = Vec::new();
@@ -63,7 +58,7 @@ pub(super) fn lists<R: Repository, N, F: WorkingFolder>(
     }
     let ignore = &view.options.ignore;
     files_not_read.extend(not_listed(renaming.places, &listing.files, ignore));
-    files_not_read.extend(not_analysed(from.not_covered));
+    files_not_read.extend(not_analysed(&made.positions.not_covered));
     files_not_read.extend(stubs(renaming, &read));
     Ok(Lists::sorted(not_settled, mentions, files_not_read))
 }
@@ -74,20 +69,21 @@ pub(super) fn lists<R: Repository, N, F: WorkingFolder>(
 /// as a whole word, as one item with no line.
 fn uncommitted<R, N, F: WorkingFolder>(
     view: &RepoView<'_, R, N>,
-    from: &Sources<F>,
+    on_disk: &F,
+    made: &Made,
 ) -> Result<Vec<NotSettled>, Error> {
-    let language = from.renaming.tree.language;
+    let language = made.tree.language;
     let seconds = view.options.file_budget_seconds;
-    let words = [from.renaming.old, from.new];
+    let words = [made.renamed.old.as_str(), made.new];
     let mut out = Vec::new();
-    for change in from.folder.changes() {
+    for change in made.read.changes() {
         let Some(blob) = &change.new else {
             continue;
         };
         if !of_the_language(language, &change.path) {
             continue;
         }
-        let Some(bytes) = from.folder.bytes(blob) else {
+        let Some(bytes) = made.read.bytes(blob) else {
             continue;
         };
         out.extend(uncommitted_in(
@@ -98,16 +94,15 @@ fn uncommitted<R, N, F: WorkingFolder>(
             seconds,
         )?);
     }
-    let held = from.folder.held.iter().map(|path| (path, true));
-    for (path, is_held) in held.chain(from.folder.broken.iter().map(|path| (path, false))) {
+    let held = made.read.held.iter().map(|path| (path, true));
+    for (path, is_held) in held.chain(made.read.broken.iter().map(|path| (path, false))) {
         if !of_the_language(language, path) {
             continue;
         }
-        let bytes = match from.folder.held_bytes(path) {
+        let bytes = match made.read.held_bytes(path) {
             Some(bytes) if is_held => bytes.to_vec(),
             // A broken file's bytes are not kept by the folder: it is read again here.
-            _ => from
-                .on_disk
+            _ => on_disk
                 .file_bytes(path)
                 .map_err(|why| Error::BrokenFileNotRead {
                     path: path.clone(),

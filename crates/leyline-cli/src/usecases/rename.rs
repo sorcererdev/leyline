@@ -32,9 +32,8 @@ use sorcerer_leyline_lang::domain::registry::{Language, by_name};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Found, Tables, find_with, no_indexer_failure};
 use crate::domain::rename::bytes::{head_bytes, over_budget, within_the_limit};
-use crate::domain::rename::check::{self, ReadBack};
+use crate::domain::rename::check;
 use crate::domain::rename::edits::{self, Edit, Refusal, Tree};
-use crate::domain::rename::lists::Renaming;
 use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing_the_address};
 use crate::domain::reports::rename::{Renamed, Writing, report_of};
 use crate::domain::revision::Revision;
@@ -51,8 +50,8 @@ use crate::usecases::deps_half::{
     HalfAsked, StoredTable, cannot_be_had, language_half, language_positions, needed,
 };
 use crate::usecases::questions::tables::{TablesAsked, tables};
-use checked::{Head, checked};
-use lists::{Sources, lists};
+use checked::checked;
+use lists::lists;
 
 /// How long one run of the indexer may take, in seconds: the questions' default.
 const INDEXER_BUDGET: u64 = 600;
@@ -128,47 +127,25 @@ where
     let renamed = edits::edits(&tree, &ids, new).map_err(refused)?;
     let read = folder.read_on(&head.commit)?;
     unchanged_in_folder(folder, &read, &renamed.edits)?;
-
-    let members = members_of(&renamed, &ids);
     let before = head_bytes(&deps, &sources, &renamed.edits);
     let edited = check::apply(&before, &renamed.edits, &renamed.old, new);
     within_the_limit(&edited).map_err(refused)?;
-    let read_back = ReadBack {
+
+    let made = Made {
+        head: &head.commit,
+        places: target.places,
         tree: &tree,
+        renamed: &renamed,
+        members: members_of(&renamed, &ids),
+        positions: &positions,
+        sources: &sources,
+        read: &read,
         edited: &edited,
-        edits: &renamed.edits,
-        renamed: members,
-        old: &renamed.old,
         new,
         seconds,
     };
-    let at_head = Head {
-        commit: &head.commit,
-        positions: &positions,
-        sources: &sources,
-    };
-    let read_as_changed = checked(view, asking, clock, &at_head, &read_back)?;
-
-    let renaming = Renaming {
-        tree: &tree,
-        places: target.places,
-        members,
-        family: &renamed.family,
-        edits: &renamed.edits,
-        unedited: &renamed.unedited,
-        old: &renamed.old,
-    };
-    let lists = lists(
-        view,
-        &Sources {
-            commit: &head.commit,
-            renaming,
-            not_covered: &positions.not_covered,
-            folder: &read,
-            on_disk: folder,
-            new,
-        },
-    )?;
+    let read_as_changed = checked(view, asking, clock, &made)?;
+    let lists = lists(view, folder, &made)?;
     let report = report_of(
         &tree,
         target.address,
@@ -180,6 +157,30 @@ where
     );
     let written = write(folder, request.writing, &before, &edited)?;
     Ok(Renamed { report, written })
+}
+
+/// A rename's edits, made and within the size limit: what its checks and its lists are
+/// given.
+struct Made<'a> {
+    /// HEAD's commit.
+    head: &'a CommitId,
+    /// The table of names of the target's language at HEAD.
+    places: &'a Places,
+    tree: &'a Tree<'a>,
+    renamed: &'a edits::Renamed,
+    /// The definitions renamed: the target, or each member of its family.
+    members: &'a [DefId],
+    /// What HEAD's index says of the target's language.
+    positions: &'a TreePositions,
+    /// HEAD's bytes of each file of the dependency half, in its order.
+    sources: &'a [Vec<u8>],
+    /// The working folder, as it was read after the edits were found.
+    read: &'a Folder,
+    /// The edited bytes of each file that holds an edit.
+    edited: &'a BTreeMap<String, Vec<u8>>,
+    new: &'a str,
+    /// The file budget, in seconds.
+    seconds: f64,
 }
 
 /// The target as HEAD's tables have it: the table of its language, the language and its
