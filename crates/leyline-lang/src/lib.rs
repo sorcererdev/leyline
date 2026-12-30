@@ -20,6 +20,7 @@ pub use domain::parsed::{
     ImportShape, ImportStatement, Imported, Likeness, ParsedFile,
     node_finding_steps_on_this_thread, parse_file,
 };
+pub use domain::parts::{FileParts, NotNested, Part, TextId, one_part, parts, whole};
 pub use domain::registry::{Language, all, by_name, for_path, for_test};
 pub use domain::renames::{Renames, module_names};
 pub use domain::similarity::{SHINGLE, similarity};

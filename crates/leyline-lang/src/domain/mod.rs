@@ -7,6 +7,7 @@ pub mod members;
 pub mod names;
 pub mod normalize;
 pub mod parsed;
+pub mod parts;
 pub mod registry;
 pub mod renames;
 pub mod rules;

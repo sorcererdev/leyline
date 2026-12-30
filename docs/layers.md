@@ -116,6 +116,8 @@ computation, so it is domain.
   (`analyze`, `analyze_within`).
 - `crates/leyline-lang/src/domain/parsed.rs`: one parse of a file, kept for several
   questions.
+- `crates/leyline-lang/src/domain/parts.rs`: a file cut at its definitions into parts
+  that give back its exact bytes, and `TextId`, the id of a text.
 - `crates/leyline-lang/src/domain/normalize.rs` and `hash.rs`: the normalised text of a
   definition and its hashes.
 - `crates/leyline-lang/src/domain/address.rs`: addresses such as `path:Qualified.name`.
