@@ -73,6 +73,7 @@ impl WorkingFolder {
         firsts.any(|f| Some(f.as_str()) == first)
             || address.is_some() && project.addresses.contains(&address)
             || folders.any(|f| f.place.path == self.place.path || f.place.is_surely(&self.place))
+            || self.is_listed_in(project)
     }
 
     /// Marks the folder with a record that it has now, and notes what it is known by. Where no
@@ -103,20 +104,30 @@ impl WorkingFolder {
         Ok(view)
     }
 
-    /// Whether the project knew this very repository, which it does not have now. It could not
-    /// be marked then, and has another address or first commit by now.
-    pub fn has_left(&self, project: &Project) -> bool {
-        let Some(git) = &self.git else {
-            return false;
-        };
-        let mut repositories = project.folders.iter().filter_map(|f| f.repository.as_ref());
-        repositories.any(|known| known.is_surely(&git.place))
+    /// Whether the project's list has this very repository.
+    pub fn is_listed_in(&self, project: &Project) -> bool {
+        let mut folders = project.folders.iter();
+        folders.any(|folder| self.has_repository_of(folder))
+    }
+
+    /// Takes this repository out of the project that it has left, and notes there what it is
+    /// known by now. It could not be marked then, and has another address or first commit now.
+    pub fn leave(&self, project: &mut Project) {
+        self.note_in(project);
+        project
+            .folders
+            .retain(|folder| !self.has_repository_of(folder));
+    }
+
+    fn has_repository_of(&self, folder: &KnownFolder) -> bool {
+        let both = self.git.as_ref().zip(folder.repository.as_ref());
+        both.is_some_and(|(git, known)| known.is(&git.place))
     }
 
     /// Notes what a folder with Git is known by now: its address, and its first commit if that
     /// was looked for. That of a marked one is not looked for again, as a long history takes a
     /// while.
-    pub fn note_in(&self, project: &mut Project) {
+    fn note_in(&self, project: &mut Project) {
         let Some(git) = &self.git else {
             return;
         };

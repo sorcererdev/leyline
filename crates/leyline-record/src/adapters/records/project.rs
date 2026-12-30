@@ -84,14 +84,18 @@ impl Project {
         replace(&file_in(dir), &text)
     }
 
-    /// The folder that is this one, or else was at its path; both with Git, or both without.
+    /// The folder that is this one. One with Git can also be another than was at its path, as
+    /// a project that was deleted and cloned anew: that it is of this project is known by more.
     pub fn folder_at(&self, place: &Place, has_git: bool) -> Option<&KnownFolder> {
         let alike = || {
             let folders = self.folders.iter();
             folders.filter(|folder| folder.repository.is_some() == has_git)
         };
         let itself = alike().find(|folder| folder.place.is_surely(place));
-        itself.or_else(|| alike().find(|folder| folder.place.path == place.path))
+        let is_at_its_path = |folder: &&KnownFolder| {
+            folder.place.path == place.path && (has_git || folder.place.is(place))
+        };
+        itself.or_else(|| alike().find(is_at_its_path))
     }
 
     /// Puts a folder in place of what was known of it and of its path.

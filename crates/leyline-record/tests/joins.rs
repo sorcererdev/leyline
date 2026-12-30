@@ -47,6 +47,59 @@ fn no_order_of_what_people_do_joins_two_projects() {
     assert!(refused > 0 || !world_has_rights(), "{refused} refused");
 }
 
+/// Without Git no two folders are one project, and each keeps its record wherever it is.
+#[test]
+fn no_order_of_what_people_do_mixes_up_folders_without_git() {
+    if identity_of(&std::env::temp_dir()).is_none() {
+        let test = "no_order_of_what_people_do_mixes_up_folders_without_git";
+        return cannot_here(test, "the file system does not say when a folder was made");
+    }
+    for seed in 1..=ORDERS {
+        let dir = tempfile::tempdir().unwrap();
+        let records = Records::in_folder(dir.path().join("records"));
+        let at = |path: usize| dir.path().join(format!("path{path}"));
+        let mut random = Random::of(seed);
+        // What is at each path, by its number, and the record of each.
+        let mut there: [Option<usize>; PATHS] = [None; PATHS];
+        let mut of: Vec<Option<RecordId>> = Vec::new();
+        for _ in 0..STEPS {
+            let (one, other) = (random.below(PATHS), random.below(PATHS));
+            match (random.below(6), there[one], there[other]) {
+                (0 | 1, None, from) => {
+                    match from {
+                        Some(_) => copy(&at(other), &at(one)),
+                        None => std::fs::create_dir(at(one)).unwrap(),
+                    }
+                    there[one] = Some(of.len());
+                    of.push(None);
+                }
+                (2, Some(_), None) => {
+                    std::fs::rename(at(one), at(other)).unwrap();
+                    there.swap(one, other);
+                }
+                (3, Some(_), _) => {
+                    std::fs::remove_dir_all(at(one)).unwrap();
+                    there[one] = None;
+                }
+                (4 | 5, Some(it), _) => {
+                    records.open(&at(one)).unwrap();
+                    let Known::This(record) = records.of_project(&at(one)).unwrap() else {
+                        panic!("order {seed}: {it} was opened");
+                    };
+                    let is_its_own = match of[it] {
+                        Some(old) => old == record,
+                        None => !of.contains(&Some(record)),
+                    };
+                    assert!(is_its_own, "order {seed}: {it} at {one} of {of:?}");
+                    of[it] = Some(record);
+                }
+                _ => {}
+            }
+        }
+        assert!(of.iter().flatten().count() > 1, "order {seed}");
+    }
+}
+
 /// Whether a folder can be made that nothing can be written in. An administrator writes
 /// everywhere.
 fn world_has_rights() -> bool {
@@ -55,6 +108,23 @@ fn world_has_rights() -> bool {
         forbid_writing(dir.path()).is_ok() && std::fs::write(dir.path().join("x"), "").is_err();
     allow_writing(dir.path()).unwrap();
     is_so
+}
+
+/// The same numbers for the same seed.
+struct Random(u64);
+
+impl Random {
+    fn of(seed: u64) -> Random {
+        Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+
+    /// The next number below `end`.
+    fn below(&mut self, end: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 11) % end as u64) as usize
+    }
 }
 
 /// The number of an address, or none.
@@ -88,7 +158,7 @@ struct World<'t> {
     templates: &'t [TestRepo; 2],
     dir: tempfile::TempDir,
     seed: u64,
-    random: u64,
+    random: Random,
     folders: Vec<Folder>,
     /// All that was ever seen of each record.
     seen: BTreeMap<RecordId, BTreeSet<(Address, usize)>>,
@@ -107,7 +177,7 @@ impl World<'_> {
             templates,
             dir: tempfile::tempdir().unwrap(),
             seed,
-            random: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
+            random: Random::of(seed),
             folders: Vec::new(),
             seen: BTreeMap::new(),
             let_through: BTreeSet::new(),
@@ -130,6 +200,7 @@ impl World<'_> {
             10..=12 => self.give_an_address(),
             13 => self.change_rights(),
             14 => self.open_through_a_worktree(),
+            15 => self.put_git_back(),
             _ => self.open_one(),
         }
     }
@@ -234,6 +305,24 @@ impl World<'_> {
         ));
     }
 
+    /// As from a backup: the folder is another one, with the same marks.
+    fn put_git_back(&mut self) {
+        let Some(it) = self.one_there() else { return };
+        self.remove_worktree(it);
+        let (git, backup) = (self.git(it), self.dir.path().join("backup"));
+        allow_writing(&git).unwrap();
+        copy(&git, &backup);
+        std::fs::remove_dir_all(&git).unwrap();
+        std::fs::rename(&backup, &git).unwrap();
+        let folder = &mut self.folders[it];
+        if folder.is_marked {
+            folder.marks_from.extend(folder.seen_at);
+        }
+        folder.is_marked = false;
+        folder.can_be_written = true;
+        self.say(format!("{it} has its Git folder from a backup"));
+    }
+
     fn change_rights(&mut self) {
         let Some(it) = self.one_there() else { return };
         let git = self.git(it);
@@ -276,6 +365,7 @@ impl World<'_> {
     fn open(&mut self, it: usize, root: &Path) {
         self.openings += 1;
         let records = Records::in_folder(self.dir.path().join("records"));
+        let known = records.of_project(root).unwrap();
         if let Err(error) = records.open(root) {
             let folder = &self.folders[it];
             let nothing_tells =
@@ -289,6 +379,14 @@ impl World<'_> {
             panic!("{it} was opened\n{}", self.told());
         };
         self.say(format!("{it} is opened: {}", record.to_hex()));
+        if let Some(old) = self.folders[it].record.filter(|old| *old != record) {
+            let is_told = matches!(known, Known::New { alike } if alike.contains(&old));
+            assert!(
+                is_told,
+                "{it} left its record without a word\n{}",
+                self.told()
+            );
+        }
         self.look_at(it, record);
     }
 
@@ -368,12 +466,8 @@ impl World<'_> {
         (!those.is_empty()).then(|| those[self.below(those.len())])
     }
 
-    /// The next random number below `end`.
     fn below(&mut self, end: usize) -> usize {
-        self.random ^= self.random << 13;
-        self.random ^= self.random >> 7;
-        self.random ^= self.random << 17;
-        ((self.random >> 11) % end as u64) as usize
+        self.random.below(end)
     }
 
     fn say(&mut self, what: String) {

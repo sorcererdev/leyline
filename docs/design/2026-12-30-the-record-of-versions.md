@@ -346,9 +346,9 @@ clone has no mark, forks share the first commit, and many projects have no remot
 - A copy is a new clone, whatever mark came with it.
 
 These are the rules that were built. Each is on the side of a new record. **A folder is the same
-one if the system says so, or if it is at the same path.** The system knows a folder by its number
-on the disk and the time it was made. It keeps both when the folder is moved, and gives new ones
-to a copy.
+one if the system says so.** The system knows a folder by its number on the disk and the time it
+was made. It keeps both when the folder is moved, and gives new ones to a copy. The path counts
+too for a mark, and where the system does not say which folder it is.
 
 1. **A marked folder keeps its record,** whatever its address is now. A mark counts only in the
    folder that it was made in. So do the worktrees of a marked repository keep it.
@@ -360,7 +360,11 @@ to a copy.
 3. **A folder with Git is never known by its path alone.** Where its Git folder cannot be written,
    it is known as a clone is. If it lacks a first commit or an address, it gets no record but
    an error that says so.
-4. **A folder without Git is known by the list,** as the same folder.
+4. **A folder without Git is known by the list,** as the same folder. Another one at its path
+   begins anew, and the old record is told as alike.
+5. **No folder with Git leaves its record for another without a word.** If its Git folder cannot be
+   written and it has another address now, or its Git folder was put back from a copy and then
+   moved, it begins anew. Both records are told as alike.
 
 How it is done, and what was found while building it:
 
@@ -399,7 +403,7 @@ of what is compared.** One can hold a password or a token, also where nobody wou
 A record's folders that are still there are asked for their address before a clone joins, since a
 clone of a template may have got its own since. The folders of other projects are not looked at
 when a mark says which record it is. A repository that could not be marked, and has another
-address by now, leaves its record. That record is told of the address too.
+address by now, leaves its record. The address is noted in that record too.
 
 | The case | What happens |
 |---|---|
@@ -421,9 +425,9 @@ address by now, leaves its record. That record is told of the address too.
 | A folder without Git gets a repository | Begins anew, and the old record is told as alike |
 | A clone while both first commit and address are those of two records | Begins anew, and both are told |
 | The Git folder cannot be read | An error, without Git's own words: they can hold a line of the configuration |
-| One folder without Git is deleted, and another project is put at its path | **Goes on in the old record.** This is what "known by its path" means |
+| A folder without Git is deleted or moved, and another one is at its path | Begins anew, and the old record is told as alike. So it is also if it was put back from a backup |
 | A folder is copied, and the copy put at the path where the first was last opened | **Goes on in the old record,** as a backup that is put back must. It is the same for a copy of a whole disk, or of its image: the system knows the folder by the same numbers there |
-| The system says no number or no time, as some disks do | Only the path counts. A folder that is moved is a clone then |
+| The system says no number or no time, as some disks do | Only the path counts. A folder that is moved is a clone then, and another project at the path of one without Git goes on in its record |
 | Two clones of one template, the second opened before the first is known to have an address of its own | **One record.** Nothing tells them apart then. So it is also if the first got its address, but was moved or taken away with its disk, and not opened since |
 
 `LocalRecord::open`, with a path and a view of the caller's, is still there.

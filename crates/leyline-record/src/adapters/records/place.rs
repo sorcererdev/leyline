@@ -28,6 +28,11 @@ impl Place {
         self.identity.is_some() && self.identity == other.identity
     }
 
+    /// The same folder as far as the system can say. Where it cannot, the path counts.
+    pub fn is(&self, other: &Place) -> bool {
+        self.is_surely(other) || self.path == other.path && !self.is_surely_not(other)
+    }
+
     /// Two folders, though one may be where the other was.
     pub fn is_surely_not(&self, other: &Place) -> bool {
         match (&self.identity, &other.identity) {

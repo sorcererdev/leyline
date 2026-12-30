@@ -19,7 +19,8 @@ use crate::error::RecordError;
 ///
 /// A project is known by a mark in its Git folder. A clone has none, and a copy has that of
 /// another folder: these are a record's only if all that its project was ever known by is one first
-/// commit and one address, and both are theirs. A folder without Git is known by itself or by its path.
+/// commit and one address, and both are theirs. A folder without Git is known if it is the very one, or by its path where
+/// the system does not say which it is.
 /// Whatever is less sure begins a record of its own: two histories can be joined later and
 /// never parted.
 ///
@@ -99,27 +100,25 @@ impl Records {
         let known = Project::read(&dir)?;
         let mut project = known.clone().unwrap_or_default();
         let view = at.mark(&record, &mut project)?;
-        if !was_marked {
-            self.note_where_it_was(at, &record)?;
-        }
         make_directory(&dir)?;
         if known.as_ref() != Some(&project) {
             project.write(&dir)?;
+        }
+        if !was_marked {
+            self.note_where_it_was(at, &record)?;
         }
         Ok((record, view))
     }
 
     /// A repository that could not be marked leaves its record when it gets another address.
-    /// That record is told, as it would be of a marked one: else it would still take a clone
-    /// of what the repository was.
+    /// That record is told of it, as of a marked one: else it would still take a clone of what
+    /// the repository was.
     fn note_where_it_was(&self, at: &WorkingFolder, now: &RecordId) -> Result<(), RecordError> {
         for (record, project) in self.projects(&self.ids()?)? {
-            let left = project.filter(|project| record != *now && at.has_left(project));
-            let Some(project) = left else { continue };
-            let mut noted = project.clone();
-            at.note_in(&mut noted);
-            if noted != project {
-                noted.write(&self.directory(&record))?;
+            let left = project.filter(|project| record != *now && at.is_listed_in(project));
+            if let Some(mut project) = left {
+                at.leave(&mut project);
+                project.write(&self.directory(&record))?;
             }
         }
         Ok(())
@@ -131,10 +130,11 @@ impl Records {
             return Ok(Known::This(record));
         }
         let projects = self.projects(&ids)?;
-        if let Some(record) = of_a_clone(at, &projects).or_else(|| of_no_git(at, &projects)) {
+        let of_marks = at.records_of_marks()?;
+        let of_a_clone = of_a_clone(at, &of_marks, &projects);
+        if let Some(record) = of_a_clone.or_else(|| of_no_git(at, &projects)) {
             return Ok(Known::This(record));
         }
-        let of_marks = at.records_of_marks()?;
         let is_alike = |(record, project): &&(RecordId, Option<Project>)| match project {
             Some(project) => of_marks.contains(record) || at.is_like(project),
             // Nothing says whose it is.
@@ -179,22 +179,29 @@ impl Records {
 
 type Projects = Vec<(RecordId, Option<Project>)>;
 
-/// The one record that a clone, or a copy, is surely of. Of several it is the one that knows
-/// its path, as of a folder that no mark can be written in.
-fn of_a_clone(at: &WorkingFolder, projects: &Projects) -> Option<RecordId> {
-    let those: Vec<(&RecordId, &Project)> = listed(projects)
-        .filter(|(record, project)| at.is_surely_of(record, project))
-        .collect();
-    let mut here = those
-        .iter()
-        .filter(|(_, project)| project.folder_at(&at.place, true).is_some());
-    match (&those[..], here.next(), here.next()) {
-        ([(record, _)], _, _) | (_, Some((record, _)), None) => Some(**record),
-        _ => None,
-    }
+/// The one record that a clone, or a copy, is surely of. One that was in a record before is
+/// never put in another without a word: as when its Git folder cannot be written and its
+/// address is another one now, or was put back from a copy and moved.
+fn of_a_clone(at: &WorkingFolder, of_marks: &[RecordId], projects: &Projects) -> Option<RecordId> {
+    let all = |is_one: &dyn Fn(&RecordId, &Project) -> bool| -> Vec<RecordId> {
+        let those = listed(projects).filter(|(record, project)| is_one(record, project));
+        those.map(|(record, _)| *record).collect()
+    };
+    let sure = all(&|record, project| at.is_surely_of(record, project));
+    let listed_in = all(&|_, project| at.is_listed_in(project));
+    let named = all(&|record, _| of_marks.contains(record));
+    let before = [listed_in, named]
+        .into_iter()
+        .find(|those| !those.is_empty());
+    let is_possible = |record: &&RecordId| before.as_ref().is_none_or(|b| b.contains(record));
+    let mut possible = sure.iter().filter(is_possible);
+    possible
+        .next()
+        .filter(|_| possible.next().is_none())
+        .copied()
 }
 
-/// The record of a folder without Git: its own, or else that of what was at its path.
+/// The record of a folder without Git.
 fn of_no_git(at: &WorkingFolder, projects: &Projects) -> Option<RecordId> {
     if at.has_git() {
         return None;

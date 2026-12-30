@@ -479,7 +479,7 @@ fn a_repository_whose_working_folder_is_elsewhere_is_not_this_ones() {
 }
 
 #[test]
-fn a_folder_without_git_is_known_by_itself_and_by_its_path() {
+fn a_folder_without_git_is_known_also_when_it_is_moved() {
     let user = User::new();
     let (till, moved) = (user.folder("till"), user.path("moved"));
     let record = user.open(&till);
@@ -488,11 +488,31 @@ fn a_folder_without_git_is_known_by_itself_and_by_its_path() {
     std::fs::rename(&till, &moved).unwrap();
     assert_eq!(user.open(&moved), record);
     assert!(share_a_view(&user, &moved, &moved));
-    // Another folder that is by now where it was is another project.
-    user.folder("till");
-    assert_eq!(user.alike(&till), []);
-    assert_ne!(user.open(&till), record);
-    assert_eq!(user.open(&moved), record);
+}
+
+/// Whichever of the two is opened first.
+#[test]
+fn a_new_folder_where_one_without_git_was_is_another_project() {
+    for is_new_first in [true, false] {
+        let user = User::new();
+        let (till, moved) = (user.folder("till"), user.path("moved"));
+        let record = user.open(&till);
+        save(
+            &mut user.records.open(&till).unwrap(),
+            "def saved(): pass\n",
+        );
+        std::fs::rename(&till, &moved).unwrap();
+        user.folder("till");
+        if is_new_first {
+            assert_eq!(user.alike(&till), [record]);
+            assert_ne!(user.open(&till), record);
+        }
+        assert_eq!(user.open(&moved), record);
+        let open = user.records.open(&moved).unwrap();
+        assert!(open.definition_at("a.py", "saved").unwrap().is_some());
+        assert_ne!(user.open(&till), record);
+        assert_eq!(user.how_many(), 2);
+    }
 }
 
 /// Its path is what the record of another says, which is gone since.
@@ -510,10 +530,29 @@ fn a_folder_without_git_is_itself_before_it_is_what_was_at_its_path() {
 }
 
 #[test]
-fn a_folder_without_git_that_is_made_anew_goes_on() {
+fn a_folder_without_git_that_is_made_anew_begins_anew_and_the_old_is_told_of() {
     let user = User::new();
     let till = user.folder("till");
     let record = user.open(&till);
+    std::fs::remove_dir(&till).unwrap();
+    user.folder("till");
+    assert_eq!(user.alike(&till), [record]);
+    let anew = user.open(&till);
+    assert_ne!(anew, record);
+    assert_eq!(user.open(&till), anew);
+}
+
+/// As on a disk that gives no time of birth: the list says no identity.
+#[test]
+fn where_the_system_does_not_say_which_folder_it_is_the_path_counts() {
+    let user = User::new();
+    let till = user.folder("till");
+    let record = user.open(&till);
+    let file = user.directory(&record).join("project.json");
+    let mut list: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    list["folders"][0]["place"]["identity"] = serde_json::Value::Null;
+    std::fs::write(&file, list.to_string()).unwrap();
     std::fs::remove_dir(&till).unwrap();
     user.folder("till");
     assert_eq!(user.open(&till), record);
@@ -926,6 +965,73 @@ fn a_fork_that_cannot_be_marked_is_another_project_than_what_was_there() {
     clone_of(&gone, &cloned, TILL);
     assert!(user.alike(&cloned).contains(&record));
     std::fs::rename(&gone, repo.path()).unwrap();
+}
+
+/// Its new address is the one that another project is known by.
+#[test]
+fn a_folder_that_cannot_be_marked_does_not_go_to_another_record_without_a_word() {
+    let (user, repo) = (User::new(), repository("till"));
+    let (one, two) = (user.path("one"), user.path("two"));
+    clone(&repo, &one, TILL);
+    clone(&repo, &two, TEMPLATE);
+    let of_one = user.open(&one);
+    let mut of_two = None;
+    let is_so = with_git_unwritable(&two, || of_two = Some(user.open(&two)));
+    if !is_so {
+        let name = "a_folder_that_cannot_be_marked_does_not_go_to_another_record_without_a_word";
+        return cannot_here(name, "every folder can be written");
+    }
+    set_address(&two, TILL);
+    with_git_unwritable(&two, || {
+        let mut both = [of_one, of_two.unwrap()];
+        both.sort();
+        assert_eq!(user.alike(&two), both);
+        let anew = user.open(&two);
+        assert!(!both.contains(&anew));
+        assert_eq!(user.open(&two), anew);
+    });
+    assert_eq!(user.open(&one), of_one);
+}
+
+/// The other clone had another address for a while. The record fits again now, and so does the
+/// one that was begun meanwhile.
+#[test]
+fn a_folder_that_cannot_be_marked_stays_in_the_record_that_it_went_to() {
+    let (user, repo) = (User::new(), repository("till"));
+    let (one, two) = (user.path("one"), user.path("two"));
+    clone(&repo, &one, TILL);
+    clone(&repo, &two, TILL);
+    let record = user.open(&one);
+    let is_so = with_git_unwritable(&two, || {
+        assert_eq!(user.open(&two), record);
+        set_address(&one, TEMPLATE);
+        let anew = user.open(&two);
+        assert_ne!(anew, record);
+        set_address(&one, TILL);
+        assert_eq!(user.open(&two), anew);
+    });
+    if !is_so {
+        let name = "a_folder_that_cannot_be_marked_stays_in_the_record_that_it_went_to";
+        cannot_here(name, "every folder can be written");
+    }
+}
+
+/// Neither the folder nor the path is the one that was marked.
+#[test]
+fn a_git_folder_put_back_and_moved_does_not_go_to_another_record_without_a_word() {
+    let (user, repo) = (User::new(), repository("till"));
+    let (one, two, moved) = (user.path("one"), user.path("two"), user.path("moved"));
+    clone(&repo, &one, TILL);
+    clone(&repo, &two, TEMPLATE);
+    let mut both = [user.open(&one), user.open(&two)];
+    both.sort();
+    set_address(&two, TILL);
+    let backup = user.path("backup");
+    copy(&two.join(".git"), &backup);
+    std::fs::remove_dir_all(two.join(".git")).unwrap();
+    copy(&backup, &two.join(".git"));
+    std::fs::rename(&two, &moved).unwrap();
+    assert_eq!(user.alike(&moved), both);
 }
 
 /// It got an address of its own, and was not opened since.
