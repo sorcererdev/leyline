@@ -1,0 +1,249 @@
+# The record: every version of every definition, kept for good
+
+Short design, 30 December 2026. Status: **the direction is decided by the owner** (the
+first section). The form of the ids, in "What is in each id", was worked out while
+building, and is for the owner to confirm before the first real data is written: after
+that it cannot be changed.
+
+## Decided
+
+- **Every version of every definition is kept for good, with its text.** A version is
+  recorded when a file is saved, when an agent changes it, when it changes on the disk,
+  and when a commit is read; not only when it is committed. Each names the version or
+  versions it came from.
+- **The files stay the code that runs.** The record keeps code; it writes no file. An old
+  version comes back as an ordinary edit of a file.
+- **Local only for now, with a remote store kept possible.** Nothing is sent anywhere.
+  What it asks of the format today: no id holds a machine, a path outside the repository
+  or a number counted in one place.
+- **No tables for other concepts.** Notes, reviews and the like are designed when their
+  turn comes. The record fixes only what they will point at: a step.
+- **The record lives in the user's own folder,** one for each project, and not inside
+  `.git` ("Where it is").
+
+## Why it is not the store
+
+The store (`docs/store.md`) is a cache: worked out from git, and deleted on any doubt.
+That stays right for it. The record cannot be worked out from anything, so it is a second
+file with the opposite promise, in a crate of its own, `crates/leyline-record`. No code
+there deletes the file, or a row of its texts, authors, steps and notes.
+
+## The words
+
+- A **text** is some exact bytes: of a definition, or of a whole file.
+- A **step** says: here a definition got this text, going on from these steps, at this
+  place. It is a fact about the code, not about a person.
+- A **note** says who came to a step, when, and by what cause. A step has one or more.
+- A **definition** is the chain of its steps. A file is one too: its name is empty.
+- A **view** is one working folder's present state: the step each part of each file is at.
+
+**What anything else points at is a step,** never a bare definition's id. A step says
+which text was meant, and leads to its definition; and a definition's id can turn out to
+be one of two for the same function (see "Not the same on two machines").
+
+## A file in parts
+
+A file is cut at its definitions. A part holds its own bytes, with a gap where each
+definition directly inside it goes, so a class of fifty methods is not stored again for
+an edit of one. Put together, the parts are the file's exact bytes: comments, layout,
+bytes that are not UTF-8. A cut whose ranges do not nest is refused, and the file is then
+kept as one part, as is a file of no language.
+
+How a text is cut is a way to store it, and is in no id. It may differ between two
+versions of the rules, and a migration may change it.
+
+One trap: a file that is one definition and nothing else has the same bytes as that
+definition, so the same id. The text is stored once, as the definition's; stored as "a
+gap that holds itself" it could never be read.
+
+## What is in each id
+
+Every id is BLAKE3, 32 bytes, over the content and nothing else. The principle where
+there was a choice: **splitting one thing in two can be mended later, by recording that
+the two are one; two things under one id can never be told apart again.**
+
+### A text: its exact bytes
+
+Nothing is mixed in, not even the language. So the same code has the same id on every
+machine, under every version of the rules, and however it was cut.
+
+### An author: who, as fully as is known
+
+- A **person**, by name and email address, as git writes them in a commit. A save names
+  the person whose commits the folder would make, so a person's saves and commits are one
+  author, on each of their machines, with nothing to set up. A fixed word such as "me"
+  must never be used: two people's steps would be one author's, for good.
+- An **agent**, by its program's name, a name of its session that lasts beyond the
+  machine (not a number counted there), and the person it worked for.
+- **Unknown**: a change found on the disk.
+
+The author's id is of those words. A note holds the id only, and the words are stored
+once beside it, so a name or an address can be erased later without touching a note.
+A person who changes address is two authors until it is recorded that they are one. Name
+and address are both in the id because many commits share an address that is nobody's.
+
+### A step: text, parents, place
+
+In this order, behind a tag and the encoding's version, every string after its length:
+
+| In the id | Why |
+|---|---|
+| the text's id, or that the definition is **gone** | what it says |
+| each parent: its step, how the step goes on from it (**went** on, or **came from** a copy or a split), and whether that is a guess; sorted by step | Through the parents an id holds everything before it. A guess is in the id so that nobody can drop the mark |
+| the path from the repository's root, and the name in the file | the same function moved to two places on two branches is two steps |
+
+The path is git's bytes for it, as they are: not composed or folded in any way. The name
+comes from the language's rules, so rules that name a definition otherwise give its next
+step another id; the steps that are there keep theirs.
+
+### A note: author, time, cause
+
+| In a note, and not in the step's id | Why not |
+|---|---|
+| the author's id | An agent writes a change, a person commits it, and a host squashes it under an address of its own. It is one change. With the author in the id it would be three steps, and machines that saw different ones of them would part for good. An erased author could also be guessed back out of the id |
+| the time | Two machines that note one fact do so at two times |
+| the cause: a save, an agent's change, the disk, a commit and which, or that the text of an earlier step was **brought back**, and which | A version saved, and then read by another machine from its commit, is one step. A commit's id changes with a rebase; what was written does not. A text brought back by a command is the text it would be if it were typed again |
+| the language, the kind of definition, the fingerprint of the rules that cut it | they say what the rules made of it, and rules change |
+| the score of each guess | the same |
+
+**All notes are kept.** Putting a step that is there adds its note, unless that very note
+is there. So does reading one record into another. No note is the right one: the earliest
+is shown first.
+
+**What this means: two people who write the same text, from the same step, at the same
+place, made one step with two notes.** Both names stay, each with its time. What is given
+up is only that there were two steps, and nothing about the code tells them apart.
+
+### A definition: its first step
+
+A step with no parent it *went on* from is a first step, and its id is the definition's.
+Any other step belongs to the definition its parents belong to. Where a step joins two
+(two people added the same function apart, and a merge made them one), it belongs to the
+smaller id, so that every machine says the same. The record works this out: no caller
+says it, so none can say it wrongly.
+
+## Tried on paper
+
+| The case | What happens |
+|---|---|
+| Two machines read the same commit | The same place, text and parents: the same ids, first steps included, **if both hold the same steps before it** and follow history by the same rules |
+| A commit is rebased or picked onto another branch, and a third machine sees only the copy | The same first steps, since no commit is in an id. With the commit in it, every rebase would make new definitions |
+| A person saves once and commits; another machine reads the commit | One step, with a note of the save and one of the commit, **if both went on from the same step** |
+| An agent writes it, a person commits it, a host squashes that one commit under another address | One step with three notes |
+| A definition is saved twice between commits, or commits are squashed; another machine reads only the result | **Two steps for one text, and two chains from there on;** two definitions, if it was new. See below |
+| Two equal saves | The caller makes no step for a text already there. One made all the same names the last step as its parent, so it is another step |
+| An edit undone and done again | Four steps, since each has another parent |
+| A definition is deleted and comes back | Deleting it is a step with no text. Coming back goes on from that step, so what points at its steps still finds the definition |
+| It comes back and the caller does not see it, making a first step | With the same first text at the same place it is the same definition again; otherwise a new one, which can be joined |
+| An old text is brought back by a command | It goes on from the newest step, as any edit; the note names the old step |
+| Two people add the same function apart, the same in every byte, at the same place | One definition with one first step and two notes |
+| A clock runs backwards | Nothing: order is parents before children, never time |
+| A member changes | The member and each container around it get a step. Their names differ, so their steps do, also where one text is the whole of the other |
+| One person on two machines, offline, from one step | Different texts: two steps with one parent. The same text: one step, with two notes. No text is lost and no two texts share an id |
+| Two projects begin with the same file at the same path | The same ids. An id is one within one repository's record; whoever holds several records names the repository too |
+| A write is cut off and done again | The same ids, so no step doubles; a note doubles only if it is given another time |
+
+**An author's own count of steps,** which was first proposed for the id, fails the first
+case: two machines that read two branches in another order would count the same commits
+differently. The parents do what the count was for.
+
+### Not the same on two machines
+
+A step's id holds everything before it. So one step that only one machine saw parts all
+that come after:
+
+```
+machine 1, which saved twice:      0 -- 1 -- 2 -- 3
+machine 2, which read the commit:  0 ------- 2'-- 3'   2' has the text of 2, 3' of 3
+```
+
+This is the usual case, not a rare one: it happens to **any definition that is saved
+twice between two commits, and with every squash of more than one version.** If the
+definition was new, the two machines also have two definitions of it. No choice of what
+is in the id closes this, short of forgetting the saves between.
+
+It is mended by recording it: **`same(step, step)`**, which says that two steps are one
+point of one definition, with who says so and when. Most of these can be worked out from
+a commit, at which both machines know the text. Of two definitions joined so, the smaller
+id is shown. A wrong join is corrected by a further row, and never changes an id. The
+table comes in a later format, when records first meet; nothing that is written now
+stands in its way.
+
+## What is not promised
+
+- Two machines agree on the steps of a commit only if they held the same steps before it,
+  and followed history by the same rules and to the same depth. A shallow clone sees first
+  steps where there are none.
+- An id gives away a text that can be guessed. A short secret inside known code can be
+  tried against the id after the text is erased. So a secret that got into the record must
+  be changed, not only erased.
+- A name is text too (a heading, a key). Erasing a text leaves its name in its steps.
+- A working copy whose line endings git converts has other bytes than its commit.
+- The triggers of the file guard against a slip, not against a program that means it: one
+  that drops a table is not stopped.
+
+## Where it is
+
+One file for each project, `record.db` in a directory of its own, **in the user's own
+folder** for the data of programs, and not inside `.git`. What was never committed is
+nowhere else, and people delete a project's folder and clone it anew without a thought:
+that must not lose it. The folder is not the store's either, which is safe to delete, nor
+one for caches, which a system may clean.
+
+The crate opens the file at the path that its caller gives, and names no place itself.
+
+**Open, for the part that gives programs one face to the engine:**
+
+- how a project is known again from a new clone, a moved folder or a second one, and so
+  which record is its own;
+- the command by which a person deletes a project's record, now that deleting the project
+  does not;
+- the exact folder on each system.
+
+## The file
+
+SQLite, with an `application_id` of its own, and its format's number, from 1, in
+`user_version`.
+
+- A file of a newer format, or of another program, is refused and not touched.
+- An older one is first copied beside itself (`record.format-1.db`), then carried over in
+  one transaction. The copy, with its name, is on the disk before the record is changed. A
+  way from one format to the next is never removed from the code, and a file of each old
+  format stays in the tests for ever. Each is SQL today; one that needs code can be code,
+  and no file will tell the difference.
+- Each write is one transaction, on the disk before the call returns. With the disk full
+  it is refused whole.
+- After each write SQLite's log is carried into the file. So the file alone, copied while
+  it is open or parted from its log, is whole, and never looks like an empty record. One
+  write can still be in the log only: when another program was reading just then. If the
+  log is lost before the next write, that write is lost, and nothing can tell.
+- A log whose file is missing is an error, not a new record.
+- Bytes are checked against their id in the transaction that puts them. A wrong row could
+  never be mended, since the right bytes would find the id taken.
+- The database itself refuses to delete a text, an author, a step or a note, or to change
+  one, also by `INSERT OR REPLACE`. Only an erase may take a text's bytes.
+- What is read is checked: a text or a step that no longer gives its id is an error, never
+  an answer.
+- The whole record can be written out as lines of JSON, sorted, and read in again. What is
+  damaged is named and the rest is written; the last line says whether it is the whole.
+  Lines that are not the whole are not read in.
+
+The ids are stored, and never worked out anew from another encoding. A later encoding of
+a step gets the next version number, and the steps there keep their ids.
+
+## How it is checked
+
+- Every language file of every commit of a real repository is cut and put together again,
+  and equals its bytes; then it is stored, and read back equal.
+- The id of one text, one author and one step is written out in a test.
+- Each case above that this part can meet is a test.
+- SQLite's log is cut off at many points of a write: the file opens, and holds everything
+  from before.
+- The room for pages ends at each point of a write in turn: it is refused whole, and done
+  once there is room.
+
+## Not in this part
+
+Making steps from texts handed in, matching them to commits, the call an editor makes,
+two processes writing at once, the joining of steps, where the file is, and the erase.
+The file has the columns the erase needs.

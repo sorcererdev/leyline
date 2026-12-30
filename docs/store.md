@@ -7,6 +7,10 @@ It is a cache. Everything in it is computed from the repository's objects and th
 engine's rules, and nothing else is kept there. It is safe to delete at any time: the
 next command computes again what it needs.
 
+The record of versions (`docs/design/2026-12-30-the-record-of-versions.md`) is to be
+another file with the opposite promise: it cannot be computed again, and is never safe to
+delete. So it does not lie here, but in the user's own folder. No command writes it yet.
+
 ## What it holds
 
 - For each blob read, under each language: its definitions, as `defs` prints them

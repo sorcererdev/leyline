@@ -727,6 +727,27 @@ the engine's code did not change.
   differences from the design and the plan, listed in the outcome.
 - The result: `docs/plans/2026-12-28-monorepo-rules-part3-layers-stage-b-outcome.md`.
 
+## The record of versions, decided 30 December 2026
+
+- **Every version of every definition is kept for good, with its text,** beside the
+  store, which stays a cache. Versions come from saves, from agents' changes, from the
+  disk and from commits.
+- **The files stay the code that runs.** The record never writes a file.
+- **Local only for now, with a remote store kept possible:** no id holds a machine, a
+  place on a disk or a number counted in one place.
+- **No tables for other concepts.** Notes, reviews and the like are designed when their
+  turn comes.
+- **The record lives in the user's own folder,** one for each project, not inside `.git`:
+  deleting or cloning a project anew does not lose what was never committed. How a
+  project is known again, and the command that deletes its record, are open.
+- This takes up two of the directions of 20 December, "a permanent handle for a
+  definition" and "history finer than commits" (listed below).
+- **For the owner to confirm before real data is written:** what is in each id. A
+  step's id is of its text, its parents and its place. Who, when and by what cause are
+  notes beside it, all kept: so a rebase makes no new definitions, and two people who
+  write the same from the same step made one step with two notes.
+- The design: `docs/design/2026-12-30-the-record-of-versions.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
