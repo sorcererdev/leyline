@@ -99,7 +99,7 @@ re-exports included.
 
 ## The crates, layer by layer
 
-Seven crates have layers: the six libraries and the command-line crate. Each section
+Eight crates have layers: the seven libraries and the command-line crate. Each section
 names the files to open first. A file in a layer directory starts with a `//!` line that
 says what it holds, but for a `mod.rs`, which holds only `mod` and `use` lines (and at
 times a `//!` note on the whole module).
@@ -149,6 +149,24 @@ All of it is `domain/`. It takes plain data and holds no git and no store.
   (`SqliteDepsStore`, which implements `DepsStore`).
 
 `crates/leyline-store/src/error.rs` holds `StoreError`.
+
+### `leyline-record`: every version, kept for good
+
+The record cannot be computed again, so unlike the store nothing deletes it
+(`docs/design/2026-12-30-the-record-of-versions.md`). No command uses it yet.
+
+- `domain/`: `ids.rs` (the ids, and the one way they are worked out), `author.rs`
+  (`Author`), `step.rs` (`Step`, what is in its id, and the `Note`s beside it), `text.rs`
+  (`HeldText`, a text as its own bytes and the ids of its members), `heads.rs`
+  (`FileHeads`, the step each part of a file is at), `order.rs`, and `format.rs` (the
+  layout of the file, its number, and the way there from each older one).
+- `ports/`: `record.rs` (`Record`, what puts and reads versions) and `listing.rs`
+  (`Listing`, all of a record, for writing it out).
+- `adapters/`: `sqlite/` (`SqliteRecord`, which implements both; `open.rs` decides
+  whether a file may be opened, laid out or carried over) and `exported.rs` (`export` and
+  `import`, a record as lines of JSON).
+
+`crates/leyline-record/src/error.rs` holds `RecordError`.
 
 ### `leyline-dupes`: families of copies
 

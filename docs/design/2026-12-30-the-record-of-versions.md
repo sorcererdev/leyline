@@ -242,6 +242,25 @@ a step gets the next version number, and the steps there keep their ids.
 - The room for pages ends at each point of a write in turn: it is refused whole, and done
   once there is room.
 
+## Measured
+
+On the history of `sorcerer-ide` at `56ae151` (142 commits), release build, macOS:
+
+| What | Number |
+|---|---|
+| Versions of language files, all cut, put together and equal | 3,146; 48.7 MB |
+| Time to cut them, beside `analyze` | 0.07 s beside 8.2 s; the largest file (208 KB) 0.16 ms beside 34 ms |
+| Versions of all files, stored and read back equal | 3,204; 50.6 MB |
+| Distinct texts, and the bytes that are their own | 23,207; 18.8 MB |
+| The record's file, texts only | 26.9 MB (git's pack: 4.6 MiB) |
+| With 24,163 steps, a note for each | 37.5 MB, so about 440 bytes a step |
+| Putting one file version's texts, on the disk | 10.5 ms; its steps, 9.1 ms |
+| Reading a file version back | 0.1 ms |
+
+Before each write carried the log into the file, and checked the bytes, it took 3.4 ms and
+4.0 ms. The texts are not compressed. That, and storing a repeated path or id once, are
+changes a migration can make later.
+
 ## Not in this part
 
 Making steps from texts handed in, matching them to commits, the call an editor makes,

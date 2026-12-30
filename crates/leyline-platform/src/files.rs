@@ -45,6 +45,25 @@ fn create_new(path: &Path, _mode: u32) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
+/// Has the names in `dir` on the disk when it returns, so that a file made or renamed there
+/// keeps its name when the power fails.
+///
+/// On Windows it does nothing: a directory is flushed there only by a program with an
+/// administrator's rights, and the file system keeps a log of its names itself.
+pub fn sync_directory(dir: &Path) -> io::Result<()> {
+    sync_names(dir)
+}
+
+#[cfg(unix)]
+fn sync_names(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+#[cfg(windows)]
+fn sync_names(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// `path` open for reading, refused when its last component is a link: a link is never
 /// read through. [`refused_link`] says whether an error is that refusal.
 ///
@@ -473,6 +492,13 @@ mod tests {
     use crate::testing::{link_to, not_run};
     use std::ffi::OsStr;
     use std::io::Read;
+
+    #[test]
+    fn a_directory_is_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("made"), "").unwrap();
+        sync_directory(dir.path()).unwrap();
+    }
 
     #[test]
     fn a_private_file_is_made_once() {

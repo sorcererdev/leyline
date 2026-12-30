@@ -2049,6 +2049,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sorcerer-leyline-record"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sorcerer-leyline-history",
+ "sorcerer-leyline-lang",
+ "sorcerer-leyline-platform",
+ "sorcerer-leyline-store",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sorcerer-leyline-store"
 version = "0.0.0"
 dependencies = [
