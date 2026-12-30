@@ -339,6 +339,12 @@ SQLite, with an `application_id` of its own, and its format's number, from 1, in
 - Each write is one transaction, on the disk before the call returns. With the disk full
   it is refused whole. All that one change makes, its texts, steps and the files' heads, is
   one write.
+- **Several processes may have one record open.** A change is worked out from the heads as
+  they were read, and put only if they are still those; else it is worked out again. So no
+  step is lost, and who reads sees all of a change or none. A writer that waits for more
+  than 5 seconds is told that the record is in use: nothing was put, and it can try again.
+  After any other error of the disk it can too: if the change was written all the same, its id
+  is there.
 - After each write SQLite's log is carried into the file. So the file alone, copied while
   it is open or parted from its log, is whole, and never looks like an empty record. One
   write can still be in the log only: when another program was reading just then. If the
@@ -368,6 +374,8 @@ a step gets the next version number, and the steps there keep their ids.
   and no two living definitions are one.
 - Now and then some of those changes, in any order, are handed in again: nothing is made. When
   another tells of the last one, not one step is made.
+- Two processes write one file of one record at once, and one is killed as it writes: each
+  step that a call gave is there.
 - SQLite's log is cut off at many points of a write: the file opens, and holds everything
   from before.
 - The room for pages ends at each point of a write in turn: it is refused whole, and done
@@ -415,6 +423,5 @@ changes a migration can make later.
 
 ## Not in this part
 
-Two processes writing at once, matching steps to commits, what changed since `HEAD`, the
-joining of steps, where the file is, and the erase. The file has the columns the erase
-needs.
+Matching steps to commits, what changed since `HEAD`, the joining of steps, where the file
+is, and the erase. The file has the columns the erase needs.
