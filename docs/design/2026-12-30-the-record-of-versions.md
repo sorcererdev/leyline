@@ -315,13 +315,34 @@ one for caches, which a system may clean.
 
 The crate opens the file at the path that its caller gives, and names no place itself.
 
-**Open, for the part that gives programs one face to the engine:**
+**Open:** the exact folder on each system.
 
-- how a project is known again from a new clone, a moved folder or a second one, and so
-  which record is its own;
-- the command by which a person deletes a project's record, now that deleting the project
-  does not;
-- the exact folder on each system.
+### Knowing a project again
+
+*Decided by the owner, 30 December 2026. Not built yet.*
+
+Each record has a random id. A list beside the records says by what each is known: the
+folders of its project, the mark that each folder has in its `.git`, git's first commit, and
+the addresses of its remotes. No one of these is enough: a path is lost with a move, a new
+clone has no mark, forks share the first commit, and many projects have no remote.
+
+- A folder with a mark, or without git one whose path is known, opens its record. So a moved
+  folder is known again.
+- One without is compared by first commit **and** remote address. If both fit exactly one
+  record, that is opened. So a new clone is known again.
+- If only one of the two fits, or a folder without git is new, the person is asked once. A
+  new record is the answer unless they say otherwise: two records can be joined later, and
+  two projects in one never parted.
+- A copy with the mark of a folder that is still there is a second folder of one record.
+
+### Deleting a project's record
+
+*Decided by the owner, 30 December 2026. Not built yet.*
+
+Only a person does it, by a command that lists the records with their folder, size and last
+change, and says that what was never committed is nowhere else. A folder that is missing
+deletes nothing. The record goes to the system's bin, where a slip can be undone. If the
+person asks for it, for the sake of a secret, it is erased at once.
 
 ## The file
 

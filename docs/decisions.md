@@ -738,8 +738,10 @@ the engine's code did not change.
 - **No tables for other concepts.** Notes, reviews and the like are designed when their
   turn comes.
 - **The record lives in the user's own folder,** one for each project, not inside `.git`:
-  deleting or cloning a project anew does not lose what was never committed. How a
-  project is known again, and the command that deletes its record, are open.
+  deleting or cloning a project anew does not lose what was never committed. A
+  project is known again by a mark in its `.git`, or by its first commit and remote address
+  together; where that is not enough the person is asked. Only a person deletes a record.
+  Neither is built yet.
 - **An author is named only for what they surely wrote.** What the record finds, and what a
   change does not say, is nobody's. Each change has an id that its
   maker draws once: handed in again it makes nothing, and no other change is ever dropped.
