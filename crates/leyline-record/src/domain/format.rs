@@ -23,8 +23,42 @@ impl Formats {
 
 pub(crate) const CURRENT: Formats = Formats {
     schema: SCHEMA,
-    migrations: &[],
+    migrations: &[TO_2],
 };
+
+/// Format 2 has the changes, and what the last one made of each file; it finds the steps at
+/// a place, and the files that had a text. It has three causes more (`first seen`, `cut
+/// anew` and `while uncut`), which a program that knows format 1 could not read.
+pub(crate) const TO_2: &str = "
+CREATE INDEX steps_by_place ON steps (path, name);
+CREATE INDEX files_by_text ON steps (text) WHERE name = '';
+CREATE TABLE changes (
+    id BLOB NOT NULL PRIMARY KEY,
+    said BLOB NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER changes_are_put_once BEFORE INSERT ON changes
+WHEN EXISTS (SELECT 1 FROM changes WHERE id = NEW.id)
+BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER changes_are_kept BEFORE DELETE ON changes
+BEGIN SELECT RAISE(ABORT, 'a change is kept for good'); END;
+CREATE TRIGGER changes_do_not_change BEFORE UPDATE ON changes
+BEGIN SELECT RAISE(ABORT, 'a change does not change'); END;
+CREATE TABLE heads_of_1 AS SELECT * FROM heads;
+DROP TABLE heads;
+CREATE TABLE heads (
+    view BLOB NOT NULL,
+    path TEXT NOT NULL,
+    file BLOB NOT NULL,
+    steps BLOB NOT NULL,
+    parsed INTEGER NOT NULL,
+    rules BLOB NOT NULL,
+    before BLOB,
+    made BLOB NOT NULL,
+    PRIMARY KEY (view, path)
+) STRICT, WITHOUT ROWID;
+INSERT INTO heads SELECT view, path, file, steps, parsed, rules, NULL, x'' FROM heads_of_1;
+DROP TABLE heads_of_1;
+";
 
 /// - `texts`: `own` is a text's pieces one after another; `members` has, for each member,
 ///   where in `own` it goes (four bytes, the smallest first) and its id. Both are NULL once
@@ -34,7 +68,8 @@ pub(crate) const CURRENT: Formats = Formats {
 /// - `notes`: a row is its own key, so the same note is there once. `named` is what the
 ///   cause names, a commit or a step, or empty; `scores` is the bits of each score (eight
 ///   bytes, the smallest first).
-/// - `heads`: `steps` is the ids one after another.
+/// - `changes`: `said` is BLAKE3 of all that was handed in with the id.
+/// - `heads`: `steps` and `made` are ids one after another.
 ///
 /// The triggers keep a slip of any program from deleting what is for good, or changing what
 /// an id covers. An erase takes a text's bytes and leaves its row. `INSERT OR REPLACE` takes
@@ -69,6 +104,8 @@ CREATE TABLE steps (
     name TEXT NOT NULL
 ) STRICT;
 CREATE INDEX steps_by_definition ON steps (definition, ord);
+CREATE INDEX steps_by_place ON steps (path, name);
+CREATE INDEX files_by_text ON steps (text) WHERE name = '';
 CREATE TABLE step_parents (
     step BLOB NOT NULL,
     parent BLOB NOT NULL,
@@ -95,7 +132,13 @@ CREATE TABLE heads (
     steps BLOB NOT NULL,
     parsed INTEGER NOT NULL,
     rules BLOB NOT NULL,
+    before BLOB,
+    made BLOB NOT NULL,
     PRIMARY KEY (view, path)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE changes (
+    id BLOB NOT NULL PRIMARY KEY,
+    said BLOB NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE TRIGGER texts_are_put_once BEFORE INSERT ON texts
 WHEN EXISTS (SELECT 1 FROM texts WHERE id = NEW.id)
@@ -139,4 +182,11 @@ CREATE TRIGGER notes_are_kept BEFORE DELETE ON notes
 BEGIN SELECT RAISE(ABORT, 'a note is kept for good'); END;
 CREATE TRIGGER notes_do_not_change BEFORE UPDATE ON notes
 BEGIN SELECT RAISE(ABORT, 'a note does not change'); END;
+CREATE TRIGGER changes_are_put_once BEFORE INSERT ON changes
+WHEN EXISTS (SELECT 1 FROM changes WHERE id = NEW.id)
+BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER changes_are_kept BEFORE DELETE ON changes
+BEGIN SELECT RAISE(ABORT, 'a change is kept for good'); END;
+CREATE TRIGGER changes_do_not_change BEFORE UPDATE ON changes
+BEGIN SELECT RAISE(ABORT, 'a change does not change'); END;
 ";

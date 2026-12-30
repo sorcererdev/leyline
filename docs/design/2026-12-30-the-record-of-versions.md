@@ -102,7 +102,7 @@ step another id; the steps that are there keep theirs.
 |---|---|
 | the author's id | An agent writes a change, a person commits it, and a host squashes it under an address of its own. It is one change. With the author in the id it would be three steps, and machines that saw different ones of them would part for good. An erased author could also be guessed back out of the id |
 | the time | Two machines that note one fact do so at two times |
-| the cause: a save, an agent's change, the disk, a commit and which, or that the text of an earlier step was **brought back**, and which | A version saved, and then read by another machine from its commit, is one step. A commit's id changes with a rebase; what was written does not. A text brought back by a command is the text it would be if it were typed again |
+| the cause: a save, an agent's change, the disk, a commit and which, that the text of an earlier step was **brought back**, and which, that it was there when the record **first saw** the file, that other rules **cut the file anew**, or that it came about **while the file was not cut** | A version saved, and then read by another machine from its commit, is one step. A commit's id changes with a rebase; what was written does not. A text brought back by a command is the text it would be if it were typed again |
 | the language, the kind of definition, the fingerprint of the rules that cut it | they say what the rules made of it, and rules change |
 | the score of each guess | the same |
 
@@ -122,6 +122,120 @@ Any other step belongs to the definition its parents belong to. Where a step joi
 smaller id, so that every machine says the same. The record works this out: no caller
 says it, so none can say it wrongly.
 
+## How a change becomes steps
+
+A caller hands in a **change**: some files, each with what it held **before** and **after**,
+and who, when and why. Files that changed together are one change, so that a function moved
+from one to another is followed.
+
+One rule decides what is noted of it: **the record never says more than is known, and names
+an author only for what the caller surely says they wrote.** What is noted is for good, and
+a step that is nobody's can get a further note later; a wrong name stays.
+
+- **The matcher is the one that follows git's history.** It is a pure function of the files
+  that differ, as they were and as they are, and asks nothing of git. On the 142 commits of
+  `sorcerer-ide`, handed in as changes, each of the 82,016 definitions of a changed file
+  goes on from the one that `leyline index` says, or from none where it says none.
+- **A part gets a step when its text or its place is new.** So does each container round it,
+  since its text is new too. A text that is there already makes nothing.
+- **A copy names its source** only if that is in a file of the same change. A function
+  **split** in two is one that changed and a new one: the matcher does not tell a split.
+- **A text that does not parse** makes one step, for the file. Its definitions stay at
+  their last steps, and the next text that parses is matched against the last that did.
+  Only the file's own steps say who changed it in between. So what is new by then is the
+  author's if every change of the file since was theirs, and else nobody's, with the cause
+  **while uncut**: many that nobody is known to have made are not one author's. An agent that
+  mends its own text wrote it; a person who mends an agent's, or takes out the marks of a
+  merge, did not.
+- **A file renamed with the same text goes on,** also from one language to another, or from
+  none. What is in it was not written by who renamed it, unless all of the file was. With
+  another text and another language at once, it is a new file.
+- **No two definitions of a file are at one place.** A key of TOML or JSON can be empty, as
+  the file's own name is, or be written as the rules number a second one (`a`, `a`, `a#2`).
+  A name that is taken gets the first number that is free.
+- **What is gone** gets a step with no text: a file, and each definition in it. What has the
+  same name in the same file later goes on from there, whatever its code is, as the matcher
+  holds an address to be one definition from one text to the next.
+- **When a language's rules change,** the last text is first cut by the new ones, and what
+  that makes is noted as nobody's.
+
+### The text from before
+
+A file that the record has never seen was there before the first save of it. If the save
+were all it is told, whoever saves would have written the whole file, for good. So a change
+says what each file held when it began, and that is compared with what the record has last:
+
+| The record has | What is noted first, by the author **unknown** |
+|---|---|
+| nothing of the file | each part of the text before, with the cause **first seen** |
+| another text, since it was not told of a change | the difference, with the cause **the disk** |
+| the same text | nothing |
+
+Only what `after` has beyond `before` is then the author's. `before` says one of three
+things:
+
+| `before` | What it means |
+|---|---|
+| these bytes | as above |
+| there was no file | all of it is the author's; a file that the record has there is first noted as gone, by nobody |
+| not known | the author claims nothing: what differs from what the record has is nobody's, and the rest stays. That the file is gone cannot be said so: it is refused, as a read that failed twice looks the same |
+
+- A folder that is new to the record, as a second clone of a project is, takes the steps
+  that are there for the same text at the same place, with no new note.
+- The time of a first seen text is that of the change. Who wrote it, and when, is for the
+  reading of git's history to say, by further notes on the same steps.
+
+### Each change has an id
+
+**Whoever makes a change draws 16 random bytes for it, once, when it is made and before it is
+first handed in.** The record keeps the ids it has, each written with its change. An id that is
+there makes nothing, so a change can be handed in again after an error, or by a program that
+was ended before it noted that it was done. Any other change is a new one, whatever its texts
+and its time are. So an edit made again, a file put back, and two changes of one millisecond
+are all recorded.
+
+- **The record does not work the id out itself.** Of the whole change, with its author and
+  time, two true edits can be the same: done, undone and done again within one tick of the
+  clock. The second would be dropped.
+- **One id for two changes is refused,** and not dropped without a word: beside the id is the
+  BLAKE3 of what was handed in with it.
+
+What the caller sees to:
+
+- One thread hands in the changes of a folder, in the order they were made.
+- `before` is believed. Where the record has another text last, the difference is nobody's and
+  what follows is the author's. So a change that comes late is recorded as it says: the file
+  went back to its `before`, and on to its `after`.
+- Both halves of a rename are in one change.
+- It hands in the changes it knows of before it looks at the disk. Else the disk tells of two
+  changes as one, and the first of them is then recorded as a return.
+- What git does to the files is the disk's change, and not that of the person or agent who
+  ran git.
+
+**What the disk told of first:** the file has this `after` already, and came to it from this
+`before`. Then no step is made, and those of that change get a further note, by the author of
+this one. If nobody is its author, there is nothing to add. The last edit made once more, after
+an undo that the record was not told of, looks the same: it is a further note too, and the
+undo is not in the record.
+
+**A new file whose very text another file has or had** came from there, by a copy, or by a
+rename of which the disk told one half first. The change does not say so. So its steps say that
+they came from those of the other file, as a guess, with the score 1: who put it there did not
+write it. An empty file came from nowhere, and so did one that is first seen: it was there all
+along, and which of two equal files was opened first says nothing.
+
+### What is handed in
+
+What a caller hands in is kept for good. **A file that git ignores is never handed in:** keys
+and passwords are in such files. The caller sees to it, since the record does not know git.
+It also sees to a size over which it hands nothing in: a file kept whole is stored whole with
+each new text, so 20 saves of 20 MB are 400 MB.
+
+What is odd is refused, since it would be there for good: a path that is not written as git
+writes one from the root (with a backslash, a drive, `..`), an author with no name, and a
+cause that is not this author's: only a person saves, only an agent changes by an agent,
+only nobody is found on the disk, and what the record itself finds no caller says.
+
 ## Tried on paper
 
 | The case | What happens |
@@ -135,6 +249,7 @@ says it, so none can say it wrongly.
 | An edit undone and done again | Four steps, since each has another parent |
 | A definition is deleted and comes back | Deleting it is a step with no text. Coming back goes on from that step, so what points at its steps still finds the definition |
 | It comes back and the caller does not see it, making a first step | With the same first text at the same place it is the same definition again; otherwise a new one, which can be joined |
+| `f` is renamed to `g` and lives on, and a new `f` has the text that the first began with | Its first step would have the id that is taken, and two living definitions would be one. So it says that its text came from that step, and is a new definition |
 | An old text is brought back by a command | It goes on from the newest step, as any edit; the note names the old step |
 | Two people add the same function apart, the same in every byte, at the same place | One definition with one first step and two notes |
 | A clock runs backwards | Nothing: order is parents before children, never time |
@@ -168,6 +283,14 @@ a commit, at which both machines know the text. Of two definitions joined so, th
 id is shown. A wrong join is corrected by a further row, and never changes an id. The
 table comes in a later format, when records first meet; nothing that is written now
 stands in its way.
+
+**Two folders of one project on one machine part in the same way.** A folder that is new to
+the record takes the steps that are there only where it has the same text at the same place.
+A function that has another text there, as in a worktree at another commit, begins as a new
+definition, though it is the same function. And whether a function that was deleted and comes
+back goes on from where it was depends on what other folders did at its place since. That
+too is for `same` to mend. To take it for the same by its place alone would be a guess, and
+one that cannot be taken back.
 
 ## What is not promised
 
@@ -205,14 +328,17 @@ The crate opens the file at the path that its caller gives, and names no place i
 SQLite, with an `application_id` of its own, and its format's number, from 1, in
 `user_version`.
 
-- A file of a newer format, or of another program, is refused and not touched.
+- A file of a newer format, or of another program, is refused and not touched. Each write
+  looks at the format too: a program that was open while a newer one carried the record over
+  writes no more.
 - An older one is first copied beside itself (`record.format-1.db`), then carried over in
   one transaction. The copy, with its name, is on the disk before the record is changed. A
   way from one format to the next is never removed from the code, and a file of each old
   format stays in the tests for ever. Each is SQL today; one that needs code can be code,
   and no file will tell the difference.
 - Each write is one transaction, on the disk before the call returns. With the disk full
-  it is refused whole.
+  it is refused whole. All that one change makes, its texts, steps and the files' heads, is
+  one write.
 - After each write SQLite's log is carried into the file. So the file alone, copied while
   it is open or parted from its log, is whole, and never looks like an empty record. One
   write can still be in the log only: when another program was reading just then. If the
@@ -237,6 +363,11 @@ a step gets the next version number, and the steps there keep their ids.
   and equals its bytes; then it is stored, and read back equal.
 - The id of one text, one author and one step is written out in a test.
 - Each case above that this part can meet is a test.
+- 5,000 changes made up from a fixed seed: after each, the heads are at the names and texts
+  that the files hold; at the end every text handed in is read back, every parent is there,
+  and no two living definitions are one.
+- Now and then some of those changes, in any order, are handed in again: nothing is made. When
+  another tells of the last one, not one step is made.
 - SQLite's log is cut off at many points of a write: the file opens, and holds everything
   from before.
 - The room for pages ends at each point of a write in turn: it is refused whole, and done
@@ -257,12 +388,33 @@ On the history of `sorcerer-ide` at `56ae151` (142 commits), release build, macO
 | Putting one file version's texts, on the disk | 10.5 ms; its steps, 9.1 ms |
 | Reading a file version back | 0.1 ms |
 
+Recording one save of a Rust file in which one method changed, 300 saves each, release
+build, macOS, with little else running:
+
+| Lines | One save, p50 | p99 | Its two parses, side by side | The first save | The record grows by |
+|---|---|---|---|---|---|
+| 100 | 9.7 ms | 14.5 ms | 0.3 ms | 52 ms | 3 KB a save |
+| 1,000 | 18.9 ms | 23.8 ms | 3.1 ms | 18 ms | 7 KB a save |
+| 6,000 | 34.7 ms | 37.1 ms | 18.7 ms | 50 ms | 33 KB a save |
+
+9 ms of each is the least that any write takes, since it waits for the drive. The matcher
+takes 0.4 ms at 6,000 lines. The first save in a process also reads the language's rules,
+once. Asking for a definition by its place takes under 0.1 ms.
+
+Of a definition with 10,000 steps, the newest 100 take 2 ms, the newest 1,000 10 ms, and all
+of them 101 ms. What was deleted from its file is found in 3 ms. 12,000 functions that parse
+for the first time, each of them changed, take 0.5 s.
+
+What grows with a file is the list of its members, 36 bytes for each, which is written again
+with each new text of the file. A file kept whole, of no language or over 1 MiB, is stored
+whole with each new text.
+
 Before each write carried the log into the file, and checked the bytes, it took 3.4 ms and
 4.0 ms. The texts are not compressed. That, and storing a repeated path or id once, are
 changes a migration can make later.
 
 ## Not in this part
 
-Making steps from texts handed in, matching them to commits, the call an editor makes,
-two processes writing at once, the joining of steps, where the file is, and the erase.
-The file has the columns the erase needs.
+Two processes writing at once, matching steps to commits, what changed since `HEAD`, the
+joining of steps, where the file is, and the erase. The file has the columns the erase
+needs.

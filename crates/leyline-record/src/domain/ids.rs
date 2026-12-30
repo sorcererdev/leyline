@@ -38,22 +38,35 @@ hex_forms!(DefinitionId);
 pub struct AuthorId(pub [u8; 32]);
 hex_forms!(AuthorId);
 
+/// An id that a caller gives: its 32 lowercase hex characters, and back.
+macro_rules! given_id {
+    ($id:ident) => {
+        impl $id {
+            /// 32 lowercase hex characters.
+            pub fn to_hex(&self) -> String {
+                Oid(self.0.to_vec()).to_hex()
+            }
+
+            /// `None` unless `s` is exactly 32 hex characters.
+            pub fn from_hex(s: &str) -> Option<$id> {
+                Oid::from_hex(s)?.0.try_into().ok().map($id)
+            }
+        }
+    };
+}
+
 /// One working folder's present state, named by whoever has the folder. It is in no
 /// other id.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ViewId(pub [u8; 16]);
+given_id!(ViewId);
 
-impl ViewId {
-    /// 32 lowercase hex characters.
-    pub fn to_hex(&self) -> String {
-        Oid(self.0.to_vec()).to_hex()
-    }
-
-    /// `None` unless `s` is exactly 32 hex characters.
-    pub fn from_hex(s: &str) -> Option<ViewId> {
-        Oid::from_hex(s)?.0.try_into().ok().map(ViewId)
-    }
-}
+/// One change, named by whoever made it: 16 random bytes, drawn once when the change is
+/// made and before it is first handed in. Handed in again after an error or a crash, it has
+/// the same id, and so is known. It is in no other id.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
+pub struct ChangeId(pub [u8; 16]);
+given_id!(ChangeId);
 
 /// The version of the encodings below, mixed into every id made of fields.
 const ENCODING: u8 = 1;

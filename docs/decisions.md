@@ -740,6 +740,10 @@ the engine's code did not change.
 - **The record lives in the user's own folder,** one for each project, not inside `.git`:
   deleting or cloning a project anew does not lose what was never committed. How a
   project is known again, and the command that deletes its record, are open.
+- **An author is named only for what they surely wrote.** What the record finds, and what a
+  change does not say, is nobody's. Each change has an id that its
+  maker draws once: handed in again it makes nothing, and no other change is ever dropped.
+- **A file that git ignores is never handed in.**
 - This takes up two of the directions of 20 December, "a permanent handle for a
   definition" and "history finer than commits" (listed below).
 - **For the owner to confirm before real data is written:** what is in each id. A

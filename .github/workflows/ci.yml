@@ -184,6 +184,9 @@ jobs:
       # equal, and the record written out and read in gives the same bytes. The sizes and
       # times it prints are a report only.
       - run: cargo test --release -p sorcerer-leyline-record --test corpus -- --ignored --nocapture
+      # The same history handed in as changes: every definition goes on from the one that the
+      # lineages say. Then 5,000 changes made up from a fixed seed.
+      - run: cargo test --release -p sorcerer-leyline-record --test replay --test many_changes -- --ignored --nocapture
   # The dependency half with the real indexer on macOS and Windows, installed by `leyline
   # setup` itself: the only place `setup` runs for real.
   #

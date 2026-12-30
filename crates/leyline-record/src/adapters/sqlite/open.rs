@@ -19,6 +19,8 @@ const APPLICATION_ID: u32 = 0x4C45_5952;
 
 pub struct SqliteRecord {
     pub(super) conn: Connection,
+    path: PathBuf,
+    formats: Formats,
 }
 
 /// What is at a path, looked at without changing it.
@@ -37,6 +39,9 @@ impl From<rusqlite::Error> for RecordError {
             | rusqlite::Error::IntegralValueOutOfRange(..) => RecordError::Damaged(e.to_string()),
             rusqlite::Error::SqliteFailure(f, _) if f.code == ErrorCode::DatabaseCorrupt => {
                 RecordError::Damaged(e.to_string())
+            }
+            rusqlite::Error::SqliteFailure(f, _) if f.code == ErrorCode::DatabaseBusy => {
+                RecordError::InUse
             }
             _ => RecordError::Sqlite(e.to_string()),
         }
@@ -78,16 +83,22 @@ impl SqliteRecord {
             put_the_layout_in_the_file(&conn)?;
             sync_directory(directory_of(path))?;
         }
-        Ok(SqliteRecord { conn })
+        Ok(SqliteRecord {
+            conn,
+            path: path.to_path_buf(),
+            formats,
+        })
     }
 
     /// Does `work` in a transaction that no other writer can get between: when this returns,
-    /// all of it is on the disk or none of it is done.
+    /// all of it is on the disk or none of it is done. A newer Leyline may have carried the
+    /// record to its format while this one had it open: then nothing is written any more.
     pub(super) fn write<T>(
         &mut self,
         work: impl FnOnce(&Transaction) -> Result<T, RecordError>,
     ) -> Result<T, RecordError> {
         let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
+        refuse_newer(&self.path, format_of(&tx)?, self.formats)?;
         let done = work(&tx)?;
         tx.commit()?;
         carry_the_log_over(&self.conn);
@@ -111,7 +122,7 @@ fn put_the_layout_in_the_file(conn: &Connection) -> Result<(), RecordError> {
     let deadline = Instant::now() + BUSY_TIMEOUT;
     while conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| r.get(0))? {
         if Instant::now() > deadline {
-            return Err(RecordError::Sqlite("the new record is in use".to_string()));
+            return Err(RecordError::InUse);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -197,8 +208,11 @@ fn holds_nothing(path: &Path) -> rusqlite::Result<bool> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
     let id: u32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    Ok(tables(&conn)? == 0 && id == 0 && version == 0)
+    Ok(tables(&conn)? == 0 && id == 0 && format_of(&conn)? == 0)
+}
+
+fn format_of(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
 }
 
 fn refuse_newer(path: &Path, format: u32, formats: Formats) -> Result<(), RecordError> {
@@ -214,7 +228,7 @@ fn refuse_newer(path: &Path, format: u32, formats: Formats) -> Result<(), Record
 
 /// Carries the record from the format it has now to the newest, its file copied first.
 fn carry_over(tx: &Transaction, path: &Path, formats: Formats) -> Result<(), RecordError> {
-    let format: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let format = format_of(tx)?;
     refuse_newer(path, format, formats)?;
     if format == formats.number() {
         return Ok(());
@@ -280,19 +294,26 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
 mod tests {
     use super::*;
     use crate::domain::author::Author;
+    use crate::domain::format::TO_2;
     use crate::domain::text::HeldText;
     use crate::ports::listing::Listing;
     use crate::ports::record::Record;
     use sorcerer_leyline_lang::domain::parts::one_part;
 
-    /// A format 2 that never was: every author gets a column more.
+    /// The format after this one, which never was: every author gets a column more.
     const NEXT: Formats = Formats {
         schema: CURRENT.schema,
-        migrations: &["ALTER TABLE authors ADD COLUMN note TEXT NOT NULL DEFAULT 'carried';"],
+        migrations: &[
+            TO_2,
+            "ALTER TABLE authors ADD COLUMN note TEXT NOT NULL DEFAULT 'carried';",
+        ],
     };
     const BROKEN: Formats = Formats {
         schema: CURRENT.schema,
-        migrations: &["ALTER TABLE authors ADD COLUMN note TEXT; SELECT no_such_thing;"],
+        migrations: &[
+            TO_2,
+            "ALTER TABLE authors ADD COLUMN note TEXT; SELECT no_such_thing;",
+        ],
     };
 
     fn names(dir: &Path) -> Vec<String> {
@@ -326,22 +347,59 @@ mod tests {
             .unwrap();
         assert_eq!(note, "carried");
         drop(carried);
-        assert_eq!(names(dir.path()), ["record.db", "record.format-1.db"]);
+        assert_eq!(names(dir.path()), ["record.db", "record.format-2.db"]);
         assert!(holds_the_author(&path, NEXT));
         // The copy is a whole record of the old format.
         assert!(holds_the_author(
-            &dir.path().join("record.format-1.db"),
+            &dir.path().join("record.format-2.db"),
             CURRENT
         ));
         // The older program refuses what was carried over.
         assert!(matches!(
             SqliteRecord::open(&path),
             Err(RecordError::Newer {
-                format: 2,
-                known: 1,
+                format: 3,
+                known: 2,
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_program_left_open_writes_no_more_once_the_format_is_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("record.db");
+        a_record(&path);
+        let mut left_open = SqliteRecord::open(&path).unwrap();
+        drop(SqliteRecord::open_with(&path, NEXT).unwrap());
+        let written = left_open.put_texts(&HeldText::of_file(&one_part(b"late")));
+        assert!(matches!(
+            written,
+            Err(RecordError::Newer {
+                format: 3,
+                known: 2,
+                ..
+            })
+        ));
+        assert_eq!(left_open.text_ids().unwrap(), []);
+    }
+
+    /// A new file and one carried over from format 1 have the same tables, so that no
+    /// migration lacks what the layout has.
+    #[test]
+    fn a_record_carried_over_is_laid_out_as_a_new_one() {
+        let laid_out = |path: &Path| -> Vec<String> {
+            let record = SqliteRecord::open(path).unwrap();
+            let sql = "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name";
+            let mut query = record.conn.prepare(sql).unwrap();
+            let rows = query.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<Result<_, _>>().unwrap()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.db");
+        let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/formats/record.format-1.db");
+        std::fs::copy(kept, &old).unwrap();
+        assert_eq!(laid_out(&old), laid_out(&dir.path().join("new.db")));
     }
 
     #[test]
@@ -349,14 +407,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("record.db");
         a_record(&path);
-        std::fs::write(dir.path().join("record.format-1.db"), "an earlier copy").unwrap();
+        std::fs::write(dir.path().join("record.format-2.db"), "an earlier copy").unwrap();
         SqliteRecord::open_with(&path, NEXT).unwrap();
         assert_eq!(
-            std::fs::read(dir.path().join("record.format-1.db")).unwrap(),
+            std::fs::read(dir.path().join("record.format-2.db")).unwrap(),
             b"an earlier copy"
         );
         assert!(holds_the_author(
-            &dir.path().join("record.format-1-2.db"),
+            &dir.path().join("record.format-2-2.db"),
             CURRENT
         ));
     }

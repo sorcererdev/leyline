@@ -3,9 +3,10 @@
 use sorcerer_leyline_lang::domain::parts::TextId;
 
 use crate::domain::author::Author;
-use crate::domain::heads::{FileHeads, Moved};
+use crate::domain::change::KeptChange;
+use crate::domain::heads::{FileHeads, Made, Moved, Put};
 use crate::domain::ids::{AuthorId, DefinitionId, StepId, ViewId};
-use crate::domain::step::{KeptStep, NotedStep};
+use crate::domain::step::{KeptStep, NotedStep, Place, Said};
 use crate::domain::text::{HeldText, Stored};
 use crate::error::RecordError;
 
@@ -34,6 +35,28 @@ pub trait Record {
     /// The steps of a definition, each after its parents.
     fn steps_of(&self, definition: &DefinitionId) -> Result<Vec<KeptStep>, RecordError>;
 
+    /// The last `count` steps of a definition, the newest first: each before those it went on
+    /// from.
+    fn newest_of(
+        &self,
+        definition: &DefinitionId,
+        count: usize,
+    ) -> Result<Vec<KeptStep>, RecordError>;
+
+    /// The steps that say of a definition in the file at `path` that it is gone, and that
+    /// nothing goes on from: the newest first.
+    fn gone_at(&self, path: &str) -> Result<Vec<KeptStep>, RecordError>;
+
+    /// What each of `steps` says in short, one for one.
+    fn said(&self, steps: &[StepId]) -> Result<Vec<Said>, RecordError>;
+
+    /// The step that was put last of those at a place, and with `text` when one is given.
+    fn newest_at(&self, place: &Place, text: Option<&TextId>) -> Result<Option<Said>, RecordError>;
+
+    /// The step that was put last of those by which a file at another path than `path` got
+    /// this very text.
+    fn file_elsewhere(&self, text: &TextId, path: &str) -> Result<Option<Said>, RecordError>;
+
     /// The heads of the file at `path`; `None` for a path never seen in the view.
     fn heads(&self, view: &ViewId, path: &str) -> Result<Option<FileHeads>, RecordError>;
 
@@ -45,4 +68,13 @@ pub trait Record {
         from: Option<&FileHeads>,
         to: Option<&FileHeads>,
     ) -> Result<Moved, RecordError>;
+
+    /// Has the record know these changes, which it does already or not. An id that is there
+    /// with other contents is refused.
+    fn put_changes(&mut self, changes: &[KeptChange]) -> Result<(), RecordError>;
+
+    /// Puts all that a change made, and the change's id with it, unless that is there. It puts
+    /// nothing if the heads of one of its files are no longer those it was worked out from.
+    /// Whoever reads meanwhile sees all of the change or none of it.
+    fn put_change(&mut self, view: &ViewId, made: &Made) -> Result<Put, RecordError>;
 }

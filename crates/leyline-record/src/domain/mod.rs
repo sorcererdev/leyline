@@ -1,4 +1,5 @@
 pub mod author;
+pub mod change;
 pub mod format;
 pub mod heads;
 pub mod ids;

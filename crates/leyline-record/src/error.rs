@@ -4,7 +4,8 @@
 use sorcerer_leyline_lang::domain::parts::TextId;
 use sorcerer_leyline_store::error::StoreError;
 
-use crate::domain::ids::{AuthorId, StepId};
+use crate::domain::ids::{AuthorId, ChangeId, StepId};
+use crate::domain::step::Cause;
 
 #[derive(thiserror::Error, Debug)]
 pub enum RecordError {
@@ -36,6 +37,21 @@ pub enum RecordError {
     /// Bytes that were to be put under an id that is not theirs. Nothing was put.
     #[error("the bytes given for the text {} do not give its id", .0.to_hex())]
     OtherBytes(TextId),
+    /// Nothing was put. Another process wrote for longer than this one waits: the same call
+    /// can be made again.
+    #[error("the record is in use by another process")]
+    InUse,
+    #[error("{0:?} is not one path from the root of a repository, or is given twice")]
+    BadPath(String),
+    #[error("the change {} is there with other contents: each change has an id of its own", .0.to_hex())]
+    OtherChange(ChangeId),
+    /// An author is told by a name for good.
+    #[error("the author of a change has no name")]
+    NoName,
+    #[error("a change of this author cannot have the cause {0:?}")]
+    BadCause(Cause),
+    #[error("{0:?} is said to be gone by one who does not know what it held")]
+    GoneFromNotKnown(String),
     #[error("a first step says its definition is gone")]
     GoneFromNothing,
     #[error("a note of the step {} has not one score for each guessed parent", .0.to_hex())]

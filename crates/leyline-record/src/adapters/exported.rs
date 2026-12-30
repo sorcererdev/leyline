@@ -1,8 +1,8 @@
 //! A record written out as plain lines, one JSON object each, and read in again: for a
 //! copy that needs no program of ours to read, and for moving everything to another form.
 //!
-//! The first line says what the file is. Then come the texts, the authors and the steps,
-//! each kind sorted by id, and the heads by view and path. The last line says that it is the
+//! The first line says what the file is. Then come the texts, the authors, the steps and the
+//! changes, each kind sorted by id, and the heads by view and path. The last line says that it is the
 //! last, and whether all could be read. So two records that hold the same give the same
 //! bytes. An id is 64 hex characters; bytes that are UTF-8 are a string, and others
 //! `{"hex": "..."}`.
@@ -15,8 +15,9 @@ use sorcerer_leyline_lang::domain::parts::TextId;
 use sorcerer_leyline_store::Oid;
 
 use crate::domain::author::{Author, Person};
+use crate::domain::change::KeptChange;
 use crate::domain::heads::{FileHeads, Moved};
-use crate::domain::ids::{AuthorId, StepId, ViewId};
+use crate::domain::ids::{AuthorId, ChangeId, StepId, ViewId};
 use crate::domain::order::{NoOrder, after_what_they_name};
 use crate::domain::step::{
     Cause, Certainty, Cut, KeptStep, Link, Note, NotedStep, Parent, Parents, Place, Score, Step,
@@ -61,6 +62,10 @@ enum Line {
         id: String,
     },
     Step(StepLine),
+    Change {
+        id: String,
+        said: String,
+    },
     Heads {
         view: String,
         path: String,
@@ -68,6 +73,10 @@ enum Line {
         steps: Vec<String>,
         parsed: bool,
         rules: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        made: Vec<String>,
     },
     /// What could not be read, or was read and does not give its id.
     Damaged {
@@ -126,6 +135,9 @@ enum CauseLine {
     InACommit(String),
     PointedAt,
     BroughtBack(String),
+    FirstSeen,
+    CutAnew,
+    WhileUncut,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -180,6 +192,12 @@ pub fn export<R: Listing>(record: &R, out: &mut impl Write) -> Result<Exported, 
     for id in record.step_ids()? {
         let line = record.step(&id).map(|kept| kept.map(|k| step_line(&k)));
         lines.write_or_name("step", &id.to_hex(), line)?;
+    }
+    for KeptChange { id, said } in record.changes()? {
+        lines.write(&Line::Change {
+            id: id.to_hex(),
+            said: Oid(said.to_vec()).to_hex(),
+        })?;
     }
     for (view, path) in record.paths_with_heads()? {
         let heads = record.heads(&view, &path);
@@ -248,6 +266,7 @@ pub fn import<R: Record>(record: &mut R, lines: impl BufRead) -> Result<(), Reco
     record.put_texts(&texts)?;
     record.put_authors(&read.authors)?;
     record.put_steps(&steps)?;
+    record.put_changes(&read.changes)?;
     for (view, path, heads) in new_heads {
         if record.move_heads(view, path, None, Some(heads))? != Moved::Yes {
             return Err(other_heads(path));
@@ -266,6 +285,7 @@ struct Read {
     texts: BTreeMap<TextId, Body>,
     authors: Vec<Author>,
     steps: BTreeMap<StepId, (Step, Vec<Note>)>,
+    changes: Vec<KeptChange>,
     heads: Vec<(ViewId, String, FileHeads)>,
 }
 
@@ -352,6 +372,10 @@ impl Read {
                 let step = step_of(line).filter(|(step, _)| step.id() == id)?;
                 self.steps.insert(id, step);
             }
+            Line::Change { id, said } => self.changes.push(KeptChange {
+                id: ChangeId::from_hex(&id)?,
+                said: bytes_32(&said)?,
+            }),
             Line::Heads {
                 view,
                 path,
@@ -359,12 +383,19 @@ impl Read {
                 steps,
                 parsed,
                 rules,
+                before,
+                made,
             } => {
                 let heads = FileHeads {
                     file: StepId::from_hex(&file)?,
                     steps: ids(&steps, StepId::from_hex)?,
                     parsed,
-                    rules: rules_of(&rules)?,
+                    rules: bytes_32(&rules)?,
+                    before: match before {
+                        Some(before) => Some(TextId::from_hex(&before)?),
+                        None => None,
+                    },
+                    made: ids(&made, StepId::from_hex)?,
                 };
                 self.heads.push((ViewId::from_hex(&view)?, path, heads));
             }
@@ -397,7 +428,7 @@ impl Read {
             }
         }
         for (_, path, heads) in &self.heads {
-            let mut steps = heads.steps.iter().chain([&heads.file]);
+            let mut steps = heads.steps.iter().chain(&heads.made).chain([&heads.file]);
             if !steps.all(|step| self.steps.contains_key(step)) {
                 return Err(RecordError::Lines(format!(
                     "the heads of {path} name a step that is not there"
@@ -566,6 +597,9 @@ fn note_line(note: &Note) -> NoteLine {
             Cause::InACommit(commit) => CauseLine::InACommit(commit.to_hex()),
             Cause::PointedAt => CauseLine::PointedAt,
             Cause::BroughtBack(step) => CauseLine::BroughtBack(step.to_hex()),
+            Cause::FirstSeen => CauseLine::FirstSeen,
+            Cause::CutAnew => CauseLine::CutAnew,
+            Cause::WhileUncut => CauseLine::WhileUncut,
         },
         language: note.cut.language.clone(),
         kind: note.cut.kind.clone(),
@@ -586,11 +620,14 @@ fn note_of(line: NoteLine) -> Option<Note> {
             CauseLine::InACommit(commit) => Cause::InACommit(Oid::from_hex(&commit)?),
             CauseLine::PointedAt => Cause::PointedAt,
             CauseLine::BroughtBack(step) => Cause::BroughtBack(StepId::from_hex(&step)?),
+            CauseLine::FirstSeen => Cause::FirstSeen,
+            CauseLine::CutAnew => Cause::CutAnew,
+            CauseLine::WhileUncut => Cause::WhileUncut,
         },
         cut: Cut {
             language: line.language,
             kind: line.kind,
-            rules: rules_of(&line.rules)?,
+            rules: bytes_32(&line.rules)?,
         },
         scores: line.scores.iter().map(score).collect::<Option<_>>()?,
     })
@@ -604,6 +641,8 @@ fn heads_line(view: &ViewId, path: String, heads: &FileHeads) -> Line {
         steps: heads.steps.iter().map(StepId::to_hex).collect(),
         parsed: heads.parsed,
         rules: Oid(heads.rules.to_vec()).to_hex(),
+        before: heads.before.map(|text| text.to_hex()),
+        made: heads.made.iter().map(StepId::to_hex).collect(),
     }
 }
 
@@ -623,7 +662,7 @@ fn bytes_of(line: Bytes) -> Option<Vec<u8>> {
     }
 }
 
-fn rules_of(hex: &str) -> Option<[u8; 32]> {
+fn bytes_32(hex: &str) -> Option<[u8; 32]> {
     Oid::from_hex(hex)?.0.try_into().ok()
 }
 

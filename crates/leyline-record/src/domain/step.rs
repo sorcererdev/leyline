@@ -3,6 +3,7 @@
 use sorcerer_leyline_lang::domain::parts::TextId;
 use sorcerer_leyline_store::domain::oid::Oid;
 
+use crate::domain::author::Author;
 use crate::domain::ids::{AuthorId, DefinitionId, Fields, StepId};
 use crate::error::RecordError;
 
@@ -96,6 +97,52 @@ pub enum Cause {
     PointedAt,
     /// The text of this earlier step was brought back.
     BroughtBack(StepId),
+    /// It was there when the record first saw the file. Who wrote it is not known.
+    FirstSeen,
+    /// Other rules of the language cut the file anew. The file did not change.
+    CutAnew,
+    /// It came to be while the file was not cut, since it did not parse or was of no
+    /// language, and no one author is known to have made all its changes in that time.
+    WhileUncut,
+}
+
+impl Cause {
+    /// What the cause is called, and the id of what it names.
+    pub(crate) fn words(&self) -> (&'static str, &[u8]) {
+        match self {
+            Cause::Saved => ("saved", &[]),
+            Cause::ByAnAgent => ("agent", &[]),
+            Cause::FromTheDisk => ("disk", &[]),
+            Cause::InACommit(commit) => ("commit", &commit.0),
+            Cause::PointedAt => ("pointed at", &[]),
+            Cause::BroughtBack(step) => ("brought back", &step.0),
+            Cause::FirstSeen => ("first seen", &[]),
+            Cause::CutAnew => ("cut anew", &[]),
+            Cause::WhileUncut => ("while uncut", &[]),
+        }
+    }
+
+    /// Whether a change of this author's can be handed in with this cause. The last three
+    /// are the record's own findings, and no caller's.
+    pub(crate) fn fits(&self, author: &Author) -> bool {
+        match self {
+            Cause::Saved => matches!(author, Author::Person(_)),
+            Cause::ByAnAgent => matches!(author, Author::Agent { .. }),
+            Cause::FromTheDisk => matches!(author, Author::Unknown),
+            Cause::BroughtBack(_) => !matches!(author, Author::Unknown),
+            Cause::InACommit(_) | Cause::PointedAt => true,
+            Cause::FirstSeen | Cause::CutAnew | Cause::WhileUncut => false,
+        }
+    }
+}
+
+/// What a step says in short, read without its parents and notes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Said {
+    pub step: StepId,
+    pub place: Place,
+    /// `None` when the definition is gone.
+    pub text: Option<TextId>,
 }
 
 /// What the rules of a language made of the definition.
@@ -104,7 +151,7 @@ pub struct Cut {
     /// Empty for a file of no language, as `kind` is then.
     pub language: String,
     pub kind: String,
-    /// The language's `data_fingerprint` it was cut under; zero for a file of none.
+    /// The language's `data_fingerprint` it was cut under; zero for a file kept whole.
     pub rules: [u8; 32],
 }
 

@@ -2,6 +2,7 @@
 
 use sorcerer_leyline_lang::domain::parts::TextId;
 
+use crate::domain::change::KeptChange;
 use crate::domain::ids::{AuthorId, StepId, ViewId};
 use crate::domain::text::HeldText;
 use crate::error::RecordError;
@@ -17,6 +18,9 @@ pub trait Listing: Record {
     fn author_ids(&self) -> Result<Vec<AuthorId>, RecordError>;
 
     fn step_ids(&self) -> Result<Vec<StepId>, RecordError>;
+
+    /// By id.
+    fn changes(&self) -> Result<Vec<KeptChange>, RecordError>;
 
     /// Each file of each view that has heads, by view and path.
     fn paths_with_heads(&self) -> Result<Vec<(ViewId, String)>, RecordError>;

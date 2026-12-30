@@ -9,15 +9,16 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+sorcerer-leyline-history = { path = "../leyline-history" }
 sorcerer-leyline-lang = { path = "../leyline-lang" }
 sorcerer-leyline-platform = { path = "../leyline-platform" }
 sorcerer-leyline-store = { path = "../leyline-store" }
 rusqlite = { version = "0.42", features = ["bundled"] }
 blake3 = "1.8"
+rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
-sorcerer-leyline-history = { path = "../leyline-history" }
 tempfile = "3"

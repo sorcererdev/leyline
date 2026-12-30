@@ -153,16 +153,23 @@ All of it is `domain/`. It takes plain data and holds no git and no store.
 ### `leyline-record`: every version, kept for good
 
 The record cannot be computed again, so unlike the store nothing deletes it
-(`docs/design/2026-12-30-the-record-of-versions.md`). No command uses it yet.
+(`docs/design/2026-12-30-the-record-of-versions.md`). No command uses it yet: it is for a
+program that edits code, which calls `LocalRecord`.
 
 - `domain/`: `ids.rs` (the ids, and the one way they are worked out), `author.rs`
   (`Author`), `step.rs` (`Step`, what is in its id, and the `Note`s beside it), `text.rs`
   (`HeldText`, a text as its own bytes and the ids of its members), `heads.rs`
-  (`FileHeads`, the step each part of a file is at), `order.rs`, and `format.rs` (the
-  layout of the file, its number, and the way there from each older one).
+  (`FileHeads`, the step each part of a file is at, and `Made`, all that one change puts),
+  `change.rs` (`Change`, what a caller hands in), `order.rs`, and `format.rs` (the layout
+  of the file, its number, and the way there from each older one).
 - `ports/`: `record.rs` (`Record`, what puts and reads versions) and `listing.rs`
   (`Listing`, all of a record, for writing it out).
-- `adapters/`: `sqlite/` (`SqliteRecord`, which implements both; `open.rs` decides
+- `usecases/`: `record_change/`, the steps that some files' new texts make. `run.rs` says
+  the whole; `stage.rs` takes the files from one text to the next, `links.rs` asks history's
+  matcher what goes on from what, `making.rs` gathers the steps and notes, and `cut_anew.rs`
+  sees to rules that changed.
+- `adapters/`: `local.rs` (`LocalRecord`, the calls of an editor in the same process),
+  `sqlite/` (`SqliteRecord`, which implements both; `open.rs` decides
   whether a file may be opened, laid out or carried over) and `exported.rs` (`export` and
   `import`, a record as lines of JSON).
 

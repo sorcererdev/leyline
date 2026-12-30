@@ -7,9 +7,9 @@ use std::path::Path;
 use common::{cut, note, open, parents, person, place, put, put_noted, step};
 use sorcerer_leyline_lang::{FileParts, Part, TextId, one_part};
 use sorcerer_leyline_record::{
-    Author, AuthorId, Body, Cause, Certainty, FORMAT, FileHeads, HeldText, Link, Listing, Moved,
-    Note, NotedStep, Parent, Parents, Record, RecordError, Score, SqliteRecord, Step, StepId,
-    Stored, ViewId, export, import,
+    Author, AuthorId, Body, Cause, Certainty, ChangeId, FORMAT, FileHeads, HeadsMove, HeldText,
+    KeptChange, Link, Listing, Made, Moved, Note, NotedStep, Parent, Parents, Put, Record,
+    RecordError, Score, SqliteRecord, Step, StepId, Stored, ViewId, export, import,
 };
 
 const SHOP: &[u8] =
@@ -271,6 +271,8 @@ fn heads_move_only_from_where_they_are() {
         steps: vec![step, first],
         parsed: false,
         rules: [7; 32],
+        before: None,
+        made: Vec::new(),
     };
     assert_eq!(record.heads(&view, "shop.py").unwrap(), None);
     let mut move_it = |from: Option<&FileHeads>, to: Option<&FileHeads>| {
@@ -298,6 +300,75 @@ fn heads_move_only_from_where_they_are() {
         Moved::Yes
     );
     assert_eq!(record.heads(&view, "shop.py").unwrap(), None);
+}
+
+/// What is worked out from heads that moved meanwhile is not put, nor any part of it.
+#[test]
+fn a_change_from_other_heads_puts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = open(dir.path());
+    let view = ViewId([1; 16]);
+    let of = |id: u8, text: &str, from: Option<FileHeads>| {
+        let step = step(text, Parents::none());
+        let heads = FileHeads {
+            file: step.id(),
+            steps: vec![step.id()],
+            parsed: true,
+            rules: [0; 32],
+            before: None,
+            made: vec![step.id()],
+        };
+        let made = Made {
+            change: kept_change(id, id),
+            texts: HeldText::of_file(&one_part(text.as_bytes())),
+            authors: vec![person("Ann")],
+            steps: vec![saved(step)],
+            heads: vec![HeadsMove {
+                path: "shop.py".to_string(),
+                from,
+                to: Some(heads.clone()),
+            }],
+        };
+        (made, heads)
+    };
+    let (first, heads) = of(1, "1", None);
+    assert_eq!(record.put_change(&view, &first).unwrap(), Put::All);
+    let before = exported(&record);
+    let (late, _) = of(2, "2", None);
+    assert_eq!(record.put_change(&view, &late).unwrap(), Put::HeadsHadMoved);
+    assert_eq!(exported(&record), before);
+    let (next, last) = of(2, "2", Some(heads));
+    assert_eq!(record.put_change(&view, &next).unwrap(), Put::All);
+    assert_eq!(record.heads(&view, "shop.py").unwrap(), Some(last));
+    // Nor is one that is there already, and one that takes its id is refused.
+    let before = exported(&record);
+    let (known, _) = of(1, "3", None);
+    assert_eq!(record.put_change(&view, &known).unwrap(), Put::Known);
+    let other = Made {
+        change: kept_change(1, 9),
+        ..known
+    };
+    let refused = record.put_change(&view, &other);
+    assert!(matches!(refused, Err(RecordError::OtherChange(id)) if id == ChangeId([1; 16])));
+    assert_eq!(exported(&record), before);
+    let place = place("shop.py", "ring");
+    let newest = record.newest_at(&place, None).unwrap().unwrap();
+    assert_eq!(newest.text, Some(TextId::of(b"2")));
+    let of_1 = record.newest_at(&place, Some(&TextId::of(b"1"))).unwrap();
+    assert_eq!(of_1.unwrap().step, step("1", Parents::none()).id());
+}
+
+/// A writer that waited in vain says that the record is in use, and has put nothing.
+#[test]
+fn a_record_that_stays_in_use_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = open(dir.path());
+    let other = raw(dir.path());
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let refused = record.put_authors(&[person("Ann")]);
+    assert!(matches!(refused, Err(RecordError::InUse)), "{refused:?}");
+    other.execute_batch("COMMIT").unwrap();
+    record.put_authors(&[person("Ann")]).unwrap();
 }
 
 #[test]
@@ -383,6 +454,7 @@ fn no_insert_can_take_the_place_of_a_row() {
     );
     let note = "step, at_unix_ms, author, cause, named, language, kind, rules, scores";
     insert("notes", note, note);
+    insert("changes", "id, said", &format!("id, {other}"));
     for table in ["texts", "authors", "steps"] {
         let sql = format!("UPDATE OR REPLACE {table} SET rowid = 1");
         assert!(raw.execute(&sql, []).is_err(), "{sql}");
@@ -484,19 +556,37 @@ fn filled(record: &mut SqliteRecord) -> Vec<u8> {
         &copy,
         Note {
             at_unix_ms: -1,
-            ..by_bob
+            ..by_bob.clone()
         },
     );
+    for cause in [Cause::FirstSeen, Cause::CutAnew, Cause::WhileUncut] {
+        let nobodys = Note {
+            author: Author::Unknown.id(),
+            cause,
+            ..by_bob.clone()
+        };
+        put_noted(record, "1", &copy, nobodys);
+    }
     let heads = FileHeads {
         file: last,
         steps: vec![last, copy.id()],
         parsed: true,
         rules: [7; 32],
+        before: Some(TextId::of(b"1")),
+        made: vec![copy.id()],
     };
+    record.put_changes(&[kept_change(1, 1)]).unwrap();
     record
         .move_heads(&ViewId([1; 16]), "shop.py", None, Some(&heads))
         .unwrap();
     exported(record)
+}
+
+fn kept_change(id: u8, said: u8) -> KeptChange {
+    KeptChange {
+        id: ChangeId([id; 16]),
+        said: [said; 32],
+    }
 }
 
 fn exported(record: &SqliteRecord) -> Vec<u8> {
@@ -550,6 +640,8 @@ fn import_beside_other_heads_puts_nothing() {
         steps: vec![other],
         parsed: true,
         rules: [7; 32],
+        before: None,
+        made: Vec::new(),
     };
     record
         .move_heads(&ViewId([1; 16]), "shop.py", None, Some(&heads))

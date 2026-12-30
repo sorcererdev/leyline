@@ -1,13 +1,13 @@
 //! Steps and their notes in their tables.
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use sorcerer_leyline_lang::domain::parts::TextId;
 use sorcerer_leyline_store::Oid;
 
 use super::texts::{author, has_text};
 use crate::domain::ids::{AuthorId, DefinitionId, StepId};
 use crate::domain::step::{
-    Cause, Cut, KeptStep, Link, Note, NotedStep, Parent, Parents, Place, Score, Step,
+    Cause, Cut, KeptStep, Link, Note, NotedStep, Parent, Parents, Place, Said, Score, Step,
     certainty_byte, certainty_of, link_byte, link_of,
 };
 use crate::error::RecordError;
@@ -100,7 +100,7 @@ fn put_note(tx: &Transaction, noted: &NotedStep) -> Result<(), RecordError> {
     {
         return Err(RecordError::NoStep(*step));
     }
-    let (cause, named) = cause_columns(&note.cause);
+    let (cause, named) = note.cause.words();
     let bits = |score: &Score| score.value().to_bits().to_le_bytes();
     let scores: Vec<u8> = note.scores.iter().flat_map(bits).collect();
     tx.prepare_cached(
@@ -156,6 +156,61 @@ pub(super) fn step(conn: &Connection, id: &StepId) -> Result<Option<KeptStep>, R
         step,
         notes,
     }))
+}
+
+pub(super) fn said(conn: &Connection, id: &StepId) -> Result<Said, RecordError> {
+    conn.prepare_cached("SELECT id, path, name, text FROM steps WHERE id = ?1")?
+        .query_row([id.0], said_of)
+        .optional()?
+        .ok_or(RecordError::NoStep(*id))
+}
+
+pub(super) fn newest_at(
+    conn: &Connection,
+    place: &Place,
+    text: Option<&TextId>,
+) -> Result<Option<Said>, RecordError> {
+    let Place { path, name } = place;
+    let said = match text {
+        None => conn
+            .prepare_cached(
+                "SELECT id, path, name, text FROM steps WHERE path = ?1 AND name = ?2
+                 ORDER BY ord DESC LIMIT 1",
+            )?
+            .query_row(params![path, name], said_of),
+        Some(text) => conn
+            .prepare_cached(
+                "SELECT id, path, name, text FROM steps
+                 WHERE path = ?1 AND name = ?2 AND text = ?3 ORDER BY ord DESC LIMIT 1",
+            )?
+            .query_row(params![path, name, text.0], said_of),
+    };
+    Ok(said.optional()?)
+}
+
+pub(super) fn file_elsewhere(
+    conn: &Connection,
+    text: &TextId,
+    path: &str,
+) -> Result<Option<Said>, RecordError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT id, path, name, text FROM steps
+             WHERE text = ?1 AND name = '' AND path != ?2 ORDER BY ord DESC LIMIT 1",
+        )?
+        .query_row(params![text.0, path], said_of)
+        .optional()?)
+}
+
+fn said_of(r: &Row) -> rusqlite::Result<Said> {
+    Ok(Said {
+        step: StepId(r.get(0)?),
+        place: Place {
+            path: r.get(1)?,
+            name: r.get(2)?,
+        },
+        text: r.get::<_, Option<[u8; 32]>>(3)?.map(TextId),
+    })
 }
 
 /// A step's parents; `None` when a row says none there is.
@@ -218,25 +273,42 @@ pub(super) fn steps_of(
     conn: &Connection,
     definition: &DefinitionId,
 ) -> Result<Vec<KeptStep>, RecordError> {
+    let query = "SELECT id FROM steps WHERE definition = ?1 ORDER BY ord";
+    steps_that(conn, query, params![definition.0])
+}
+
+pub(super) fn newest_of(
+    conn: &Connection,
+    definition: &DefinitionId,
+    count: usize,
+) -> Result<Vec<KeptStep>, RecordError> {
+    let query = "SELECT id FROM steps WHERE definition = ?1 ORDER BY ord DESC LIMIT ?2";
+    let count = i64::try_from(count).unwrap_or(i64::MAX);
+    steps_that(conn, query, params![definition.0, count])
+}
+
+pub(super) fn gone_at(conn: &Connection, path: &str) -> Result<Vec<KeptStep>, RecordError> {
+    let query = "SELECT id FROM steps AS gone WHERE path = ?1 AND text IS NULL AND NOT EXISTS (
+                     SELECT 1 FROM steps AS later
+                     JOIN step_parents ON step = later.id AND parent = gone.id AND link = ?2
+                     WHERE later.definition = gone.definition AND later.ord > gone.ord)
+                 ORDER BY ord DESC";
+    steps_that(conn, query, params![path, link_byte(Link::Went)])
+}
+
+/// The steps whose ids a query gives, in its order.
+fn steps_that(
+    conn: &Connection,
+    query: &str,
+    named: impl Params,
+) -> Result<Vec<KeptStep>, RecordError> {
     let ids: Vec<[u8; 32]> = conn
-        .prepare_cached("SELECT id FROM steps WHERE definition = ?1 ORDER BY ord")?
-        .query_map([definition.0], |r| r.get(0))?
+        .prepare_cached(query)?
+        .query_map(named, |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     ids.into_iter()
         .filter_map(|id| step(conn, &StepId(id)).transpose())
         .collect()
-}
-
-/// The columns `cause` and `named`.
-fn cause_columns(cause: &Cause) -> (&'static str, &[u8]) {
-    match cause {
-        Cause::Saved => ("saved", &[]),
-        Cause::ByAnAgent => ("agent", &[]),
-        Cause::FromTheDisk => ("disk", &[]),
-        Cause::InACommit(commit) => ("commit", &commit.0),
-        Cause::PointedAt => ("pointed at", &[]),
-        Cause::BroughtBack(step) => ("brought back", &step.0),
-    }
 }
 
 fn cause_of(cause: &str, named: Vec<u8>) -> Option<Cause> {
@@ -246,6 +318,9 @@ fn cause_of(cause: &str, named: Vec<u8>) -> Option<Cause> {
         ("disk", true) => Some(Cause::FromTheDisk),
         ("commit", false) => Some(Cause::InACommit(Oid(named))),
         ("pointed at", true) => Some(Cause::PointedAt),
+        ("first seen", true) => Some(Cause::FirstSeen),
+        ("cut anew", true) => Some(Cause::CutAnew),
+        ("while uncut", true) => Some(Cause::WhileUncut),
         ("brought back", false) => Some(Cause::BroughtBack(StepId(named.try_into().ok()?))),
         _ => None,
     }
