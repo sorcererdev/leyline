@@ -68,6 +68,12 @@ given_id!(ViewId);
 pub struct ChangeId(pub [u8; 16]);
 given_id!(ChangeId);
 
+/// One project's record among all of a user's: 16 random bytes, drawn when it is begun. It
+/// is in no other id.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct RecordId(pub [u8; 16]);
+given_id!(RecordId);
+
 /// The version of the encodings below, mixed into every id made of fields.
 const ENCODING: u8 = 1;
 

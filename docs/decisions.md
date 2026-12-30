@@ -741,7 +741,11 @@ the engine's code did not change.
   deleting or cloning a project anew does not lose what was never committed. A
   project is known again by a mark in its `.git`, or by its first commit and remote address
   together; where that is not enough the person is asked. Only a person deletes a record.
-  Neither is built yet.
+  The question and the deletion are not built yet.
+- **When in doubt, a new record.** Two can be joined later, and never parted. So an address is
+  that of `origin` alone, and a folder inside a repository is not the repository's.
+- **No remote address is stored,** as it can hold a password: only the BLAKE3 of what is
+  compared. The records' files are for the user alone to read.
 - **An author is named only for what they surely wrote.** What the record finds, and what a
   change does not say, is nobody's. Each change has an id that its
   maker draws once: handed in again it makes nothing, and no other change is ever dropped.

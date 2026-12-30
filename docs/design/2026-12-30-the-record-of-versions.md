@@ -313,13 +313,23 @@ nowhere else, and people delete a project's folder and clone it anew without a t
 that must not lose it. The folder is not the store's either, which is safe to delete, nor
 one for caches, which a system may clean.
 
-The crate opens the file at the path that its caller gives, and names no place itself.
+| System | The folder of all records |
+|---|---|
+| macOS | `~/Library/Application Support/leyline/records` |
+| Linux and others | `$XDG_DATA_HOME/leyline/records`, else `~/.local/share/leyline/records` |
+| Windows | `%LOCALAPPDATA%\leyline\records` |
 
-**Open:** the exact folder on each system.
+In it each record has a directory, named by its random id, with `record.db` and
+`project.json`. A caller can name another folder of records, for a trial. Where the
+environment names no home there is none, and the caller goes without. On Windows the folder
+of the indexers, which is safe to delete, is beside `records` in `leyline`.
+
+**Only the user may read what is made here:** directories have the mode 0700 and files 0600.
+On Windows they have the rights of `%LOCALAPPDATA%`.
 
 ### Knowing a project again
 
-*Decided by the owner, 30 December 2026. Not built yet.*
+*Decided by the owner, 30 December 2026. Built, but for the question and the joining.*
 
 Each record has a random id. A list beside the records says by what each is known: the
 folders of its project, the mark that each folder has in its `.git`, git's first commit, and
@@ -333,7 +343,90 @@ clone has no mark, forks share the first commit, and many projects have no remot
 - If only one of the two fits, or a folder without git is new, the person is asked once. A
   new record is the answer unless they say otherwise: two records can be joined later, and
   two projects in one never parted.
-- A copy with the mark of a folder that is still there is a second folder of one record.
+- A copy is a new clone, whatever mark came with it.
+
+These are the rules that were built. Each is on the side of a new record. **A folder is the same
+one if the system says so, or if it is at the same path.** The system knows a folder by its number
+on the disk and the time it was made. It keeps both when the folder is moved, and gives new ones
+to a copy.
+
+1. **A marked folder keeps its record,** whatever its address is now. A mark counts only in the
+   folder that it was made in. So do the worktrees of a marked repository keep it.
+2. **All else with Git is a clone,** also a copy, and a folder that was moved to another disk. It
+   joins a record by itself only if the two are surely one project: all that the record was ever
+   known by is one first commit and one address, and both are the clone's. "Opened without an
+   address" counts as an address of its own. Otherwise a new record begins, and the old one is
+   told as alike.
+3. **A folder with Git is never known by its path alone.** Where its Git folder cannot be written,
+   it is known as a clone is. If it lacks a first commit or an address, it gets no record but
+   an error that says so.
+4. **A folder without Git is known by the list,** as the same folder.
+
+How it is done, and what was found while building it:
+
+**The marks.** `leyline/record`, in the Git folder that all worktrees share, has a line for each
+record that the repository was given: the record's id, what the system knows the Git folder by,
+and the BLAKE3 of its path. **The last line that was made in this folder, and whose record is
+here, says which is the project's.** A line is never changed or taken out. So a record that was
+deleted, or is on another machine, or in the folder of a trial, takes nothing from another, and is
+found again where it is. A folder that was moved gets another line, and the path where it was
+means nothing then.
+
+**`project.json`** has the first commit, the marks of all addresses that the project ever had, and
+each folder's place, view and Git folder. It has a format's number: one of a
+newer Leyline is refused and not touched. One that cannot be read is an error that names the file.
+As it could be that of any folder without a mark, no such folder is opened meanwhile. Projects
+with a mark are not held up. Who takes the file away keeps the record: the mark is enough, though
+each folder gets a new view, and the record of a folder without Git is told as alike.
+
+**The first commit** is where `HEAD`'s history begins along the first parents. A shallow clone has
+none. It is looked for only while the project has no mark, or its record has none yet, and before
+others are made to wait for the lock. So a first commit that is replaced in a marked folder is not
+noticed there. A new clone has the other one, and begins anew.
+
+**The address** is that of the remote `origin`, or of the only remote. A fork often has what it was
+forked from as a second one, and would be taken for that. **No address is stored, only the BLAKE3
+of what is compared.** One can hold a password or a token, also where nobody would look for it.
+
+| Of an address | |
+|---|---|
+| The way there (`https`, `http`, `git`, `ssh` as the user `git`), the user, the password, the usual port, what follows `?` or `#`, a last `/`, a last `.git`, capitals in the host | not compared: `https://ann:secret@example.com/shop/till.git` is `git@example.com:shop/till` |
+| The host, another port, the path with its capitals | compared |
+| `ssh` as another user than `git` | the user is compared too: `ann@example.com:till` is in Ann's own folder |
+| A folder on the machine | its whole path |
+| A relative path, a helper's address | is none |
+
+A record's folders that are still there are asked for their address before a clone joins, since a
+clone of a template may have got its own since. The folders of other projects are not looked at
+when a mark says which record it is. A repository that could not be marked, and has another
+address by now, leaves its record. That record is told of the address too.
+
+| The case | What happens |
+|---|---|
+| Two programs begin at once | One record. Which is whose is said under a lock on `lock` in the folder of records; after 5 seconds of waiting the caller is told that the records are in use |
+| A program ends between the mark and the record | The mark names one that never was. The next begins another |
+| The folder is moved | Its record and its view, also without Git |
+| It is moved to another disk | As a clone. Without Git it begins anew |
+| It is copied | As a clone, whatever has become of the first. If it joins, it has a view of its own |
+| It is copied, and the copy has another address, another first commit, or no address | Begins anew, and the old record is told as alike |
+| It is renamed in capitals only, or a link is left where it was, or it has two real paths | Its record and its view |
+| Of two clones one gets another address and is opened, and the other is deleted. A third is made | Begins anew, and the old record is told as alike |
+| It is deleted, and cloned anew at the same path | The same record, if both fit, and the view that was there |
+| A worktree | The record of its repository, and a view of its own |
+| A worktree whose repository is away, as on a disk that was taken out | An error, and it helps to try again |
+| A submodule | A project of its own |
+| A bare repository | Counts as a folder without Git. Its worktrees have one record |
+| A folder further inside a repository | Counts as one without Git. Else, where a person's home is a repository, all their projects would be one |
+| Nothing can be written in the Git folder | Known by its first commit and address together, and marked once it can be. Without both, an error |
+| A folder without Git gets a repository | Begins anew, and the old record is told as alike |
+| A clone while both first commit and address are those of two records | Begins anew, and both are told |
+| The Git folder cannot be read | An error, without Git's own words: they can hold a line of the configuration |
+| One folder without Git is deleted, and another project is put at its path | **Goes on in the old record.** This is what "known by its path" means |
+| A folder is copied, and the copy put at the path where the first was last opened | **Goes on in the old record,** as a backup that is put back must. It is the same for a copy of a whole disk, or of its image: the system knows the folder by the same numbers there |
+| The system says no number or no time, as some disks do | Only the path counts. A folder that is moved is a clone then |
+| Two clones of one template, the second opened before the first is known to have an address of its own | **One record.** Nothing tells them apart then. So it is also if the first got its address, but was moved or taken away with its disk, and not opened since |
+
+`LocalRecord::open`, with a path and a view of the caller's, is still there.
 
 ### Deleting a project's record
 
@@ -444,5 +537,5 @@ changes a migration can make later.
 
 ## Not in this part
 
-Matching steps to commits, what changed since `HEAD`, the joining of steps, where the file
-is, and the erase. The file has the columns the erase needs.
+Matching steps to commits, what changed since `HEAD`, the joining of steps and of records, the
+list of the records, their deletion, and the erase. The file has the columns the erase needs.

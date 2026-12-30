@@ -10,6 +10,10 @@ next command computes again what it needs.
 The record of versions (`docs/design/2026-12-30-the-record-of-versions.md`) is to be
 another file with the opposite promise: it cannot be computed again, and is never safe to
 delete. So it does not lie here, but in the user's own folder. No command writes it yet.
+Beside the store, in the same `leyline` directory, is only the mark by which a project finds its
+record: the file `record`. Leave it when you delete the store. Without it a project is
+known by its first commit and its remote address. One that lacks either, or had two addresses,
+begins a new record.
 
 ## What it holds
 

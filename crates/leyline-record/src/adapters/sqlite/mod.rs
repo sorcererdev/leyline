@@ -6,3 +6,4 @@ mod steps;
 mod texts;
 
 pub use open::SqliteRecord;
+pub(super) use open::{be_there, make_directory};

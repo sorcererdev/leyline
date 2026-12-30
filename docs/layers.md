@@ -154,13 +154,14 @@ All of it is `domain/`. It takes plain data and holds no git and no store.
 
 The record cannot be computed again, so unlike the store nothing deletes it
 (`docs/design/2026-12-30-the-record-of-versions.md`). No command uses it yet: it is for a
-program that edits code, which calls `LocalRecord`.
+program that edits code, which finds its project's with `Records` and calls `LocalRecord`.
 
 - `domain/`: `ids.rs` (the ids, and the one way they are worked out), `author.rs`
   (`Author`), `step.rs` (`Step`, what is in its id, and the `Note`s beside it), `text.rs`
   (`HeldText`, a text as its own bytes and the ids of its members), `heads.rs`
   (`FileHeads`, the step each part of a file is at, and `Made`, all that one change puts),
-  `change.rs` (`Change`, what a caller hands in), `order.rs`, and `format.rs` (the layout
+  `change.rs` (`Change`, what a caller hands in), `known.rs` (`Known`, whether a project has
+  a record), `order.rs`, and `format.rs` (the layout
   of the file, its number, and the way there from each older one).
 - `ports/`: `record.rs` (`Record`, what puts and reads versions) and `listing.rs`
   (`Listing`, all of a record, for writing it out).
@@ -172,8 +173,11 @@ program that edits code, which calls `LocalRecord`.
 - `adapters/`: `local.rs` (`LocalRecord`, the calls of an editor in the same process),
   `sqlite/` (`SqliteRecord`, which implements both; `open.rs` decides
   whether a file may be opened, laid out or carried over), `exported.rs` (`export` and
-  `import`, a record as lines of JSON) and `person.rs` (`person_of`, who Git says the person
-  is).
+  `import`, a record as lines of JSON), `person.rs` (`person_of`, who Git says the person is) and
+  `records/`, the folder of all records: `listing.rs` (`Records`, which one is a project's),
+  `project.rs` (`project.json`), `place.rs` (which folder one is), `marks.rs` (the marks in a
+  repository), `working_folder.rs` and `git.rs` (a folder as it is now), `address.rs` (what is
+  compared of a remote's address) and `files.rs`.
 
 `crates/leyline-record/src/error.rs` holds `RecordError`.
 

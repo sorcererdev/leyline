@@ -12,12 +12,14 @@ pub mod usecases;
 pub use adapters::exported::{Damage, Exported, export, import};
 pub use adapters::local::LocalRecord;
 pub use adapters::person::person_of;
+pub use adapters::records::Records;
 pub use adapters::sqlite::SqliteRecord;
 pub use domain::author::{Author, Person};
 pub use domain::change::{Before, Change, HandedIn, KeptChange, Recorded};
 pub use domain::format::FORMAT;
 pub use domain::heads::{FileHeads, HeadsMove, Made, Moved, Put};
-pub use domain::ids::{AuthorId, ChangeId, DefinitionId, StepId, ViewId};
+pub use domain::ids::{AuthorId, ChangeId, DefinitionId, RecordId, StepId, ViewId};
+pub use domain::known::Known;
 pub use domain::step::{
     Cause, Certainty, Cut, KeptStep, Link, Note, NotedStep, Parent, Parents, Place, Said, Score,
     Step,

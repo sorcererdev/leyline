@@ -1,5 +1,7 @@
-//! The record's errors. None of them asks for the file to be deleted: it cannot be made
-//! again.
+//! The record's errors. None of them asks for the record's file to be deleted: it cannot be
+//! made again.
+
+use std::io::ErrorKind;
 
 use sorcerer_leyline_lang::domain::parts::TextId;
 use sorcerer_leyline_store::error::StoreError;
@@ -28,6 +30,26 @@ pub enum RecordError {
     },
     #[error("the record is damaged: {0}; keep the file")]
     Damaged(String),
+    /// Which project a folder is of cannot be told. Git's own words are left out: they can hold
+    /// a line of its configuration, and that a password.
+    #[error("{0} has a Git repository that cannot be read; `git status` there may say why")]
+    Git(String),
+    /// As when the disk it is on is not there now.
+    #[error("the Git repository that {0} is a working folder of is not there")]
+    GitAway(String),
+    /// A folder that would begin a new record each time it is opened gets none.
+    #[error(
+        "{folder} would not find its record again: its Git folder cannot be written ({why}), \
+         and it has not both a first commit and a remote address to be known by"
+    )]
+    NoMark { folder: String, why: std::io::Error },
+    /// The file beside a record that says of which project it is. While it cannot be read, no
+    /// folder without a mark can be told from that project's.
+    #[error(
+        "{file} cannot be read: {why}. Its record is another file, beside it. Once {file} is taken \
+         away, a project with Git is known by its mark again, and one without Git begins anew"
+    )]
+    BadList { file: String, why: String },
     #[error("the record has no text {}", .0.to_hex())]
     NoText(TextId),
     #[error("the record has no author {}", .0.to_hex())]
@@ -65,14 +87,24 @@ pub enum RecordError {
 }
 
 impl RecordError {
-    /// Whether the very same call can be right later: another program was writing, or the disk
-    /// or the database failed. After any other error it is refused for good.
+    /// Whether the very same call can be right later: another program was writing, the disk
+    /// or the database failed, or the repository is on a disk that is away. After any other error it is refused for good.
     pub fn helps_to_try_again(&self) -> bool {
         match self {
-            RecordError::InUse | RecordError::Io(_) | RecordError::Sqlite(_) => true,
+            RecordError::InUse
+            | RecordError::Io(_)
+            | RecordError::Sqlite(_)
+            | RecordError::GitAway(_) => true,
+            // The disk may be full now, and a right is not given by waiting.
+            RecordError::NoMark { why, .. } => !matches!(
+                why.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            ),
             RecordError::NotARecord(_)
             | RecordError::Newer { .. }
             | RecordError::Damaged(_)
+            | RecordError::Git(_)
+            | RecordError::BadList { .. }
             | RecordError::NoText(_)
             | RecordError::NoAuthor(_)
             | RecordError::NoStep(_)

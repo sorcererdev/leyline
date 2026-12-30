@@ -76,7 +76,7 @@ is found through `LEYLINE_NPM`, then `PATH`; `node` through `LEYLINE_NODE`, then
 `PATH`). It keeps the copy only once it gives the pinned version and, run isolated as
 any other command runs it, indexes a one-file tree into an index that holds that file.
 It needs no repository; run again, it says `already installed` and fetches
-nothing. Deleting the folder undoes it. When it cannot install, it says why on one line
+nothing. Deleting the `indexers` folder undoes it. When it cannot install, it says why on one line
 and exits 1; for a missing program, a second line says what to install or which
 variable to set (`Install node or set LEYLINE_NODE.`), and for a variable that names
 something that cannot be run, to correct or unset it (`Correct or unset

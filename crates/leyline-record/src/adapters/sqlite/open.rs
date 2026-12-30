@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
-use sorcerer_leyline_platform::files::sync_directory;
+use sorcerer_leyline_platform::files::{
+    create_new_private, create_private_directory, sync_directory,
+};
 use sorcerer_leyline_store::StoreState;
 use sorcerer_leyline_store::adapters::sqlite::{BUSY_TIMEOUT, enable_wal, probe};
 
@@ -49,7 +51,8 @@ impl From<rusqlite::Error> for RecordError {
 }
 
 impl SqliteRecord {
-    /// Opens the record at `path`, or lays out a new one there, with its directory.
+    /// Opens the record at `path`, or lays out a new one there, with its directory. What it
+    /// makes is for the user alone, as a record holds private code.
     ///
     /// A record of an older format is first copied beside itself, as
     /// `record.format-1.db` for one of format 1, and then carried over in one transaction.
@@ -63,6 +66,10 @@ impl SqliteRecord {
         let found = look(path)?;
         if let Found::Format(format) = found {
             refuse_newer(path, format, formats)?;
+        } else {
+            // SQLite would make it for all to read. What it puts beside a database gets the
+            // rights of that.
+            be_there(create_new_private(path).map(drop))?;
         }
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
@@ -136,14 +143,23 @@ fn directory_of(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-/// Makes `dir` and those above it that are not there, each with its name on the disk.
-fn make_directory(dir: &Path) -> Result<(), RecordError> {
+/// Makes `dir` and those above it that are not there, for the user alone, each with its name
+/// on the disk.
+pub(in crate::adapters) fn make_directory(dir: &Path) -> Result<(), RecordError> {
     if dir.is_dir() {
         return Ok(());
     }
     make_directory(directory_of(dir))?;
-    std::fs::create_dir_all(dir)?;
+    be_there(create_private_directory(dir))?;
     Ok(sync_directory(directory_of(dir))?)
+}
+
+/// That another program made it first is as good.
+pub(in crate::adapters) fn be_there(made: std::io::Result<()>) -> std::io::Result<()> {
+    match made {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        made => made,
+    }
 }
 
 /// A write is on the disk when its transaction ends, also when the power fails then. The
@@ -263,6 +279,8 @@ fn copy_beside(path: &Path, format: u32) -> Result<(), RecordError> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
         _ => {}
     }
+    // SQLite fills an empty file that is there, and leaves it the user's alone.
+    create_new_private(&unfinished)?;
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
     let name = unfinished
