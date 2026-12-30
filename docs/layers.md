@@ -167,11 +167,13 @@ program that edits code, which calls `LocalRecord`.
 - `usecases/`: `record_change/`, the steps that some files' new texts make. `run.rs` says
   the whole; `stage.rs` takes the files from one text to the next, `links.rs` asks history's
   matcher what goes on from what, `making.rs` gathers the steps and notes, and `cut_anew.rs`
-  sees to rules that changed.
+  sees to rules that changed. `definitions_in`, in `cut.rs`, gives a text's definitions under
+  the names that they are recorded by.
 - `adapters/`: `local.rs` (`LocalRecord`, the calls of an editor in the same process),
   `sqlite/` (`SqliteRecord`, which implements both; `open.rs` decides
-  whether a file may be opened, laid out or carried over) and `exported.rs` (`export` and
-  `import`, a record as lines of JSON).
+  whether a file may be opened, laid out or carried over), `exported.rs` (`export` and
+  `import`, a record as lines of JSON) and `person.rs` (`person_of`, who Git says the person
+  is).
 
 `crates/leyline-record/src/error.rs` holds `RecordError`.
 

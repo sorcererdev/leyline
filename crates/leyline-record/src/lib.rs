@@ -11,6 +11,7 @@ pub mod usecases;
 
 pub use adapters::exported::{Damage, Exported, export, import};
 pub use adapters::local::LocalRecord;
+pub use adapters::person::person_of;
 pub use adapters::sqlite::SqliteRecord;
 pub use domain::author::{Author, Person};
 pub use domain::change::{Before, Change, HandedIn, KeptChange, Recorded};
@@ -25,4 +26,5 @@ pub use domain::text::{Body, Erasure, HeldText, Stored};
 pub use error::RecordError;
 pub use ports::listing::Listing;
 pub use ports::record::Record;
-pub use usecases::record_change::record_change;
+pub use sorcerer_leyline_lang::domain::parts::TextId;
+pub use usecases::record_change::{NamedPart, definitions_in, record_change};

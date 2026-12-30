@@ -9,6 +9,7 @@ use common::{Folder, VIEW, new_id, open, person};
 use sorcerer_leyline_record::{
     Author, Before, Cause, Certainty, Change, DefinitionId, FileHeads, HandedIn, KeptStep, Link,
     LocalRecord, Moved, Parent, Parents, Person, Record, RecordError, StepId, ViewId,
+    definitions_in,
 };
 
 const SHOP: &str = "class Shop:\n    def ring(self):\n        return self.bell + 1\n\n    \
@@ -680,4 +681,39 @@ fn what_was_deleted_can_be_asked_for() {
     let mut all = gone(&folder);
     all.sort();
     assert_eq!(all, [file, other, total]);
+}
+
+/// Each part that `definitions_in` names is there under that name, with that text, and
+/// nothing else is.
+#[test]
+fn definitions_in_a_text_are_those_that_recording_it_makes() {
+    let (_dir, mut folder) = folder();
+    for (path, text) in [
+        (
+            "a.py",
+            "class A:\n    def f(self): pass\n    def g(self): pass\n\ndef f(): pass\n",
+        ),
+        ("twice.py", "def f(): return 1\ndef f(): return 2\n"),
+        ("empty.py", ""),
+        ("broken.py", "def f(:\n"),
+        ("note.txt", "def f(): pass\n"),
+        (
+            "odd.json",
+            "{\"a\": 1, \"a\": 2, \"a#2\": 3, \"\": {\"\": 4}}",
+        ),
+    ] {
+        let made = folder.save(path, text);
+        let parts = definitions_in(path, text.as_bytes());
+        assert_eq!(made.steps.len(), parts.len(), "{path}");
+        assert_eq!(
+            (parts[0].name.as_str(), parts[0].bytes.clone()),
+            ("", 0..text.len())
+        );
+        for part in parts {
+            let kept = folder.at(path, &part.name);
+            assert!(made.steps.contains(&kept.id));
+            assert_eq!(kept.notes[0].cut.kind, part.kind, "{path}:{}", part.name);
+            assert_eq!(folder.text(&kept.step), text[part.bytes]);
+        }
+    }
 }

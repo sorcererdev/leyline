@@ -64,6 +64,32 @@ pub enum RecordError {
     Lines(String),
 }
 
+impl RecordError {
+    /// Whether the very same call can be right later: another program was writing, or the disk
+    /// or the database failed. After any other error it is refused for good.
+    pub fn helps_to_try_again(&self) -> bool {
+        match self {
+            RecordError::InUse | RecordError::Io(_) | RecordError::Sqlite(_) => true,
+            RecordError::NotARecord(_)
+            | RecordError::Newer { .. }
+            | RecordError::Damaged(_)
+            | RecordError::NoText(_)
+            | RecordError::NoAuthor(_)
+            | RecordError::NoStep(_)
+            | RecordError::OtherBytes(_)
+            | RecordError::BadPath(_)
+            | RecordError::OtherChange(_)
+            | RecordError::NoName
+            | RecordError::BadCause(_)
+            | RecordError::GoneFromNotKnown(_)
+            | RecordError::GoneFromNothing
+            | RecordError::Scores(_)
+            | RecordError::Line { .. }
+            | RecordError::Lines(_) => false,
+        }
+    }
+}
+
 impl From<StoreError> for RecordError {
     fn from(e: StoreError) -> RecordError {
         match e {

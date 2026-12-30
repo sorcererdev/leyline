@@ -1,6 +1,7 @@
 //! A file's text cut at its definitions.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use sorcerer_leyline_history::domain::options::{MAX_FILE_BYTES, Options};
 use sorcerer_leyline_lang::budget::Budget;
@@ -17,6 +18,36 @@ pub(super) struct CutText {
     names: Vec<String>,
     how: Vec<Cut>,
     pub rules: [u8; 32],
+}
+
+/// A definition of a text, under the name that the record has it by.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NamedPart {
+    /// As in [`Place`](crate::domain::step::Place): empty for the file itself.
+    pub name: String,
+    /// As in [`Cut`].
+    pub kind: String,
+    pub bytes: Range<usize>,
+}
+
+/// The definitions that [`record_change`](super::record_change) finds in `text` as the file at
+/// `path`, each after the one it is in. The first is the file itself, and the only one where
+/// the text is kept whole: of no language, too big, or while it does not parse.
+pub fn definitions_in(path: &str, text: &[u8]) -> Vec<NamedPart> {
+    let Some((parsed, cut)) = cut(path, text) else {
+        return vec![NamedPart {
+            name: String::new(),
+            kind: uncut(path).kind,
+            bytes: 0..text.len(),
+        }];
+    };
+    let defs = &parsed.defs().defs;
+    let named = defs.iter().zip(cut.names).map(|(def, name)| NamedPart {
+        name,
+        kind: def.kind.clone(),
+        bytes: def.start_byte as usize..def.end_byte as usize,
+    });
+    named.collect()
 }
 
 /// The parsed file and its parts. `None` for a text to be kept whole: of no language, with

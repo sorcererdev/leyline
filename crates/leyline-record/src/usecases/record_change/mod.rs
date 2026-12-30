@@ -9,4 +9,5 @@ mod making;
 mod run;
 mod stage;
 
+pub use cut::{NamedPart, definitions_in};
 pub use run::record_change;

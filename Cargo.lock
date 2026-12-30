@@ -2053,6 +2053,7 @@ name = "sorcerer-leyline-record"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "gix",
  "rayon",
  "rusqlite",
  "serde",
@@ -2061,6 +2062,7 @@ dependencies = [
  "sorcerer-leyline-lang",
  "sorcerer-leyline-platform",
  "sorcerer-leyline-store",
+ "sorcerer-leyline-testkit",
  "tempfile",
  "thiserror 2.0.21",
 ]
