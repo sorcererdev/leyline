@@ -1,9 +1,9 @@
 # Exact lines in the city
 
-Status: draft, 31 December 2026, for the owner's approval. Nothing is built and there
-is no plan yet. It records what the owner decided in conversation on 31 December 2026
-and the calls made around those decisions, which are listed at the end for the owner to
-confirm or change.
+Status: approved by the owner, 31 December 2026. Nothing is built. It records what the
+owner decided in conversation on 31 December 2026 and the calls made around those
+decisions, listed at the end, which the owner approved with the design the same day.
+The plan is `docs/plans/2026-12-31-exact-lines-in-the-city.md`.
 
 This is piece A of "Scaffolding in the map" (`docs/decisions.md`, under "Proposed, not
 yet confirmed"). The pieces after it (the drawing as rules, placing in the map, filling)
@@ -326,7 +326,7 @@ than a tenth slower is a finding to bring to the owner before the build goes on.
 - A line has a status. Two of the four agreed belong here: real, and not certain. The
   other two, planned and a broken promise, come with piece B.
 
-## Calls made in this design, for the owner to confirm
+## Calls made in this design, approved with it
 
 1. Every settled use is in the description (approach 1).
 2. The kinds are `call`, `inherits`, `import` and `other`, read from the syntax by
