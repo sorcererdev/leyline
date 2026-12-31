@@ -852,6 +852,38 @@ Two calls made in the build, after the final review, not the owner's decisions:
     for one, a request in TypeScript that reaches a route's handler in Rust.
   - **Calls in order.** `uses` lists what a definition uses, sorted, each once, and
     `reach`'s chain is a shortest one; neither gives the order in which calls are made.
+- **Scaffolding in the map,** talked through with the owner on 31 December 2026. The
+  goal, in the owner's words: "to be able to do code scaffolding entirely in the map
+  view", placing things, drawing lines between them, then filling them in "with simple
+  functions or with a generative model". The owner agreed what follows and the order of
+  the four pieces. None is designed, and it does not change the order of the work
+  towards the monorepo.
+  - **What is placed is coarse first:** a service, what may import it, then smaller
+    parts inside it. A part carries a name, a signature, a sentence of what it does, or
+    any mix of the three.
+  - **A line joins two definitions only when one uses the other.** What is affected
+    through others is shown as the chain, never as one line. Today the city draws no
+    line for what a change reaches: it lights the definitions and says of each only
+    whether it uses the cause itself.
+  - **A line has a status:** real, planned, a broken promise, or not certain. One kind
+    of line is shown at a time. The kinds of use are told apart (import, inheritance,
+    call), which the engine does not do today.
+  - **A drawn line is a promise, and stays a rule once the code is written.** A rule
+    ends only when someone deletes it: a rule whose service or definition is gone is an
+    error, not a rule that no longer applies. Whatever fills in code does not edit the
+    drawing.
+  - **What one places from is the project's own patterns,** the generators of the
+    monorepo's Spellbook, by default. A plain box shaped by hand is allowed and says
+    that it is a new pattern to decide on; once it works it is offered as a pattern.
+  - **The monorepo's tools do the filling:** Spellbook writes files with holes, Conjure
+    or Lackey fills them. Either may be changed a little to keep Leyline's rules.
+  - **A service is reached by an import for now.** Calls over a network are for later,
+    with the owner's idea that the real service could be asked, to find a break.
+  - **The order.** A, exact lines: the city draws real uses and chains and tells the
+    kinds apart; nothing is placed or written. B, the drawing as rules: services, what
+    each lets others import, and promised lines in a file, with a check; the file is
+    written by hand at first. C, placing in the map: the page writes the drawing. D,
+    filling. A and B need nothing from the monorepo; C and D are easier after the move.
 
 ## Open
 
