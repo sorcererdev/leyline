@@ -151,6 +151,89 @@ jobs:
             echo "the release build gave the warnings above" >&2
             exit 1
           fi
+      # The first use of a grammar on a machine, as a user meets it. This is the one place
+      # where the suite's rule that no test uses the network is not kept, on purpose: every
+      # test loads its grammars from target/test-grammars, so no test can prove this path.
+      # LEYLINE_GRAMMARS is empty and the user's cache is a new, empty folder, so the core
+      # fetches each grammar the commit needs: from the monorepo's release for the core's
+      # version, else from its pinned source with git and the first of cc, gcc and clang.
+      # Only this step's runs of the program see the new folder. On Linux and macOS, HOME
+      # and XDG_CACHE_HOME name it (the core takes the cache from XDG_CACHE_HOME, else
+      # HOME); git and the compiler run as well with an empty home. On Windows, LOCALAPPDATA
+      # names it, the one variable the core reads there for the cache; HOME and USERPROFILE
+      # are left as they are, as git reads them. `defs` on one file indexes the whole commit,
+      # so every language this repository holds is fetched; the step checks Rust's, the
+      # file's. It fails unless the first run exits 0, prints definitions, says on stderr
+      # that it fetches the Rust grammar, and leaves Rust's library in the cache; and unless
+      # a second run, on a new store so that the commit is parsed again, exits 0, prints the
+      # same bytes and fetches nothing. The program does not say how a grammar was had; the
+      # core keeps the checkout of a grammar it built under `src/` in the cache, so the
+      # listing shows it.
+      - name: A grammar's first use, fetched for real
+        shell: bash
+        run: |
+          bin=target/release/leyline
+          if [ "$RUNNER_OS" = Windows ]; then bin=$bin.exe; fi
+          file=crates/leyline-cli/src/main.rs
+          said='leyline: fetching the rust grammar (first use on this machine)'
+          if [ "$RUNNER_OS" = Windows ]; then
+            root="$(cygpath -u "$RUNNER_TEMP")/first-use"
+            grammars="$root/home/AppData/Local/sorcerer/grammars"
+          else
+            root="$RUNNER_TEMP/first-use"
+            grammars="$root/home/.cache/sorcerer/grammars"
+          fi
+          rm -rf "$root"
+          mkdir -p "$root/home"
+          # One run of `defs` on a new store: stdout to $1.out, stderr to $1.err, the exit
+          # status to $1.code. On Windows the program is given paths in Windows' own form.
+          defs() {
+            rm -rf "$root/store"
+            mkdir -p "$root/store"
+            code=0
+            if [ "$RUNNER_OS" = Windows ]; then
+              LOCALAPPDATA="$(cygpath -w "$root/home/AppData/Local")" LEYLINE_GRAMMARS='' \
+                "$bin" defs --store "$(cygpath -w "$root/store/store.db")" "$file" \
+                > "$root/$1.out" 2> "$root/$1.err" || code=$?
+            else
+              HOME="$root/home" XDG_CACHE_HOME="$root/home/.cache" LEYLINE_GRAMMARS='' \
+                "$bin" defs --store "$root/store/store.db" "$file" \
+                > "$root/$1.out" 2> "$root/$1.err" || code=$?
+            fi
+            echo "$code" > "$root/$1.code"
+            echo "--- $1 run: exit $code; stderr:"
+            cat "$root/$1.err"
+            echo "--- $1 run: stdout:"
+            cat "$root/$1.out"
+          }
+          failed=0
+          fail() { echo "$*" >&2; failed=1; }
+          defs first
+          echo "--- the grammar cache after the first run ($grammars):"
+          ls -l "$grammars" || true
+          if [ -d "$grammars/src" ]; then
+            echo "--- built here from source (the core's checkouts); the others were downloaded:"
+            ls "$grammars/src"
+          else
+            echo "--- no checkout in the cache: every grammar was downloaded prebuilt"
+          fi
+          [ "$(cat "$root/first.code")" -eq 0 ] \
+            || fail "the first run exited $(cat "$root/first.code")"
+          [ -s "$root/first.out" ] || fail "the first run printed nothing on stdout"
+          tr -d '\r' < "$root/first.err" | grep -xF "$said" > /dev/null \
+            || fail "the first run did not say: $said"
+          find "$grammars" -maxdepth 1 -type f 2> /dev/null \
+            | grep -E '/rust-[0-9a-f]{16}\.(so|dylib|dll)$' > /dev/null \
+            || fail "the cache holds no Rust grammar library after the first run"
+          defs second
+          [ "$(cat "$root/second.code")" -eq 0 ] \
+            || fail "the second run exited $(cat "$root/second.code")"
+          cmp "$root/first.out" "$root/second.out" \
+            || fail "the second run's stdout is not the first run's"
+          if tr -d '\r' < "$root/second.err" | grep -F 'leyline: fetching the '; then
+            fail "the second run fetched a grammar again"
+          fi
+          exit "$failed"
       # The dependency half on httpx with the real indexer: the properties, the
       # demonstration's pinned counts, and the timings (a report only). The fact files and
       # the second project are read only when their variables are set, never here.
@@ -272,6 +355,89 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then bin=$bin.exe; fi
           test -f "$bin"
           echo "LEYLINE_BIN=$bin" >> "$GITHUB_ENV"
+      # The first use of a grammar on a machine, as a user meets it. This is the one place
+      # where the suite's rule that no test uses the network is not kept, on purpose: every
+      # test loads its grammars from target/test-grammars, so no test can prove this path.
+      # LEYLINE_GRAMMARS is empty and the user's cache is a new, empty folder, so the core
+      # fetches each grammar the commit needs: from the monorepo's release for the core's
+      # version, else from its pinned source with git and the first of cc, gcc and clang.
+      # Only this step's runs of the program see the new folder. On Linux and macOS, HOME
+      # and XDG_CACHE_HOME name it (the core takes the cache from XDG_CACHE_HOME, else
+      # HOME); git and the compiler run as well with an empty home. On Windows, LOCALAPPDATA
+      # names it, the one variable the core reads there for the cache; HOME and USERPROFILE
+      # are left as they are, as git reads them. `defs` on one file indexes the whole commit,
+      # so every language this repository holds is fetched; the step checks Rust's, the
+      # file's. It fails unless the first run exits 0, prints definitions, says on stderr
+      # that it fetches the Rust grammar, and leaves Rust's library in the cache; and unless
+      # a second run, on a new store so that the commit is parsed again, exits 0, prints the
+      # same bytes and fetches nothing. The program does not say how a grammar was had; the
+      # core keeps the checkout of a grammar it built under `src/` in the cache, so the
+      # listing shows it.
+      - name: A grammar's first use, fetched for real
+        shell: bash
+        run: |
+          bin=target/release/leyline
+          if [ "$RUNNER_OS" = Windows ]; then bin=$bin.exe; fi
+          file=crates/leyline-cli/src/main.rs
+          said='leyline: fetching the rust grammar (first use on this machine)'
+          if [ "$RUNNER_OS" = Windows ]; then
+            root="$(cygpath -u "$RUNNER_TEMP")/first-use"
+            grammars="$root/home/AppData/Local/sorcerer/grammars"
+          else
+            root="$RUNNER_TEMP/first-use"
+            grammars="$root/home/.cache/sorcerer/grammars"
+          fi
+          rm -rf "$root"
+          mkdir -p "$root/home"
+          # One run of `defs` on a new store: stdout to $1.out, stderr to $1.err, the exit
+          # status to $1.code. On Windows the program is given paths in Windows' own form.
+          defs() {
+            rm -rf "$root/store"
+            mkdir -p "$root/store"
+            code=0
+            if [ "$RUNNER_OS" = Windows ]; then
+              LOCALAPPDATA="$(cygpath -w "$root/home/AppData/Local")" LEYLINE_GRAMMARS='' \
+                "$bin" defs --store "$(cygpath -w "$root/store/store.db")" "$file" \
+                > "$root/$1.out" 2> "$root/$1.err" || code=$?
+            else
+              HOME="$root/home" XDG_CACHE_HOME="$root/home/.cache" LEYLINE_GRAMMARS='' \
+                "$bin" defs --store "$root/store/store.db" "$file" \
+                > "$root/$1.out" 2> "$root/$1.err" || code=$?
+            fi
+            echo "$code" > "$root/$1.code"
+            echo "--- $1 run: exit $code; stderr:"
+            cat "$root/$1.err"
+            echo "--- $1 run: stdout:"
+            cat "$root/$1.out"
+          }
+          failed=0
+          fail() { echo "$*" >&2; failed=1; }
+          defs first
+          echo "--- the grammar cache after the first run ($grammars):"
+          ls -l "$grammars" || true
+          if [ -d "$grammars/src" ]; then
+            echo "--- built here from source (the core's checkouts); the others were downloaded:"
+            ls "$grammars/src"
+          else
+            echo "--- no checkout in the cache: every grammar was downloaded prebuilt"
+          fi
+          [ "$(cat "$root/first.code")" -eq 0 ] \
+            || fail "the first run exited $(cat "$root/first.code")"
+          [ -s "$root/first.out" ] || fail "the first run printed nothing on stdout"
+          tr -d '\r' < "$root/first.err" | grep -xF "$said" > /dev/null \
+            || fail "the first run did not say: $said"
+          find "$grammars" -maxdepth 1 -type f 2> /dev/null \
+            | grep -E '/rust-[0-9a-f]{16}\.(so|dylib|dll)$' > /dev/null \
+            || fail "the cache holds no Rust grammar library after the first run"
+          defs second
+          [ "$(cat "$root/second.code")" -eq 0 ] \
+            || fail "the second run exited $(cat "$root/second.code")"
+          cmp "$root/first.out" "$root/second.out" \
+            || fail "the second run's stdout is not the first run's"
+          if tr -d '\r' < "$root/second.err" | grep -F 'leyline: fetching the '; then
+            fail "the second run fetched a grammar again"
+          fi
+          exit "$failed"
       # Installs the pinned indexer into the user's folder, with npm and node as the
       # runner has them. It exits 1 unless every indexer ended installed.
       - if: runner.os == 'macOS'
