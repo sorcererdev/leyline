@@ -22,7 +22,9 @@ JavaScript in the page, `node` for the page's tests. No new crate from crates.io
 
 ## What is there today
 
-At `exact-lines` `2716281`, whose code is that of `main` `7bc5dd7`.
+At `exact-lines` `2716281`, whose code is that of `main` `7bc5dd7`. Part 4 of the
+monorepo work (branch `languages`) is not in it and changes some of what is named
+here: see "For the one who runs the build".
 
 - **The table of names.** `Places` (`crates/leyline-deps/src/domain/places.rs`) holds
   every name of a tree as a `PlacedName`: the definition it is written in (`def`), its
@@ -58,7 +60,9 @@ At `exact-lines` `2716281`, whose code is that of `main` `7bc5dd7`.
   file, ignores a description whose `version` is not 1, and draws lines only for moves
   (`drawJoin`). Its levels are `blocks` (from 0), `buildings` (from 3), `file names`
   (from 8) and `definition names` (from 16).
-- **The suite** on the development machine: 2,513 passed, 0 failed, 66 ignored.
+- **The suite** on the development machine: 2,513 passed, 0 failed, 66 ignored. The
+  count that a task's report is held to is the one measured at the base the build
+  starts from.
 
 ## Global constraints
 
@@ -135,11 +139,20 @@ its test in the task named.
 
 - The branch is `exact-lines`, in the worktree `target/wt-lines` of the main checkout.
   It may not be pushed without the owner's word.
-- **Cargo is not run here while another build is running cargo in the shared target
-  folder.** Part 4 of the monorepo work builds on the branch `languages` with the same
-  folder. That branch changes `ParsedFile::captures` for tree-sitter 0.25 with the
-  same signature, and nothing under the deps, city or command-line crates; whichever
-  lands second merges the other first.
+- **The build starts after part 4, stage A, is on `main`** and `exact-lines` has
+  taken `main` in by a merge. Cargo is not run here while another build is running
+  cargo in the shared target folder, and the two builds share it.
+- **Part 4 changes what Task 1 stands on.** Read on its branch at `e377c78`, after
+  five of its seven tasks: a language's data is apart from a language made ready to
+  parse, and `registry.rs` is rewritten; the queries of `deps.toml` are checked for
+  the grammar by `check_queries` when a language is first parsed, and
+  `crates/leyline-deps/tests/deps_queries.rs` checks every language's; in the deps
+  crate `domain/config.rs`, `usecases/deps_of_tree/places.rs`, `adapters/testing.rs`
+  and `tests/common/trees.rs` are changed, and so is `ci.yml`. No file of a `domain/`
+  folder that Tasks 2 to 4 change is touched, nor `graph.rs` or `places.rs`. Task 1
+  is written for the code after that merge. Before Task 1 is dispatched, the one who
+  runs the build reads the merged code against each task's Files and Interfaces and
+  corrects any name that moved.
 - **Before Task 1,** from a release program built at the branch's base:
   `scripts/record-answers.sh PROGRAM <the main checkout>/target/corpora
   <the main checkout>/target/recordings/lines-ref --with-indexer`, with the pinned
@@ -234,10 +247,11 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 - Create: `languages/python/calls.scm`, `crates/leyline-deps/src/domain/bases.rs`,
   `crates/leyline-deps/src/domain/kinds.rs`, `crates/leyline-deps/tests/kinds.rs`
 - Modify: `crates/leyline-lang/src/domain/registry.rs` and the language's type beside
-  it, `crates/leyline-deps/src/domain/{graph.rs,places.rs,mod.rs}`,
+  it, `crates/leyline-deps/src/domain/{graph.rs,places.rs,config.rs,mod.rs}`,
   `crates/leyline-deps/src/lib.rs`,
   `crates/leyline-deps/src/usecases/deps_of_tree/places.rs`,
   `crates/leyline-deps/tests/common/python_data.rs`,
+  `crates/leyline-deps/tests/deps_queries.rs`,
   `crates/leyline-cli/src/domain/rename/{family.rs,edits.rs}`
 
 **Interfaces:**
@@ -250,8 +264,12 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
     (call function: (attribute attribute: (identifier) @callee))
     ```
 
-    It reaches the engine as the language's other data files do: built in from the
-    registry, as an optional text on the language, and compiled once like `bases`.
+    It reaches the engine as `deps.toml` does: built in from the registry as an
+    optional text on the language, `Language::calls_scm() -> Option<&'static str>`.
+    It is no part of `Language::data_fingerprint`, so no hash and no identity moves.
+    It is checked for the language's grammar where `exports` and `bases` are
+    (`check_queries`), a query without the capture `callee` failing the same way, and
+    `tests/deps_queries.rs` counts it.
   - `domain::bases::{Base, bases_of}`, moved as they are from the command-line crate's
     `rename/family.rs`, made `pub`; `rename` uses them from here.
   - `pub enum Kind { Import, Call, Inherits, Other }` in `domain/kinds.rs`, ordered as
