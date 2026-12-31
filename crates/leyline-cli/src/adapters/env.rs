@@ -151,10 +151,15 @@ fn made_from_the_environment() -> GrammarsInForce {
 }
 
 /// The line said on stderr before the core fetches a grammar, so that a first run that
-/// waits says why.
+/// waits says why; the adapter says it once a language. A stderr its reader has closed
+/// stops nothing: the write's failure is ignored, as `city --watch`'s own notes do.
 #[cfg(not(test))]
 fn fetching_note(language: &str) {
-    eprintln!("leyline: fetching the {language} grammar (first use on this machine)");
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "leyline: fetching the {language} grammar (first use on this machine)"
+    );
 }
 
 /// Where a command runs and what it reads with: the repository, the indexing options,

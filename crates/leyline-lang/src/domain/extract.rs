@@ -118,7 +118,8 @@ pub(crate) struct Extraction<'t> {
 }
 
 /// The tree of `source`. tree-sitter calls the progress callback every hundred or so
-/// parser operations, and a callback that breaks cancels the parse.
+/// parser operations, and a callback that returns `true` cancels the parse: this one
+/// does once the budget is spent.
 pub(crate) fn parse(lang: &Ready, source: &[u8], budget: Budget) -> Result<Tree, OverBudget> {
     let mut parser = Parser::new();
     parser

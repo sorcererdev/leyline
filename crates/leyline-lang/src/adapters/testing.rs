@@ -24,7 +24,9 @@ pub fn grammars_folder() -> PathBuf {
         });
     assert!(
         dir.is_dir(),
-        "{} is not there: scripts/test-grammars.sh builds the tests' grammars into it",
+        "{} is not there: scripts/test-grammars.sh builds the tests' grammars into \
+         target/test-grammars, or into $CARGO_TARGET_DIR/test-grammars when CARGO_TARGET_DIR \
+         is set, and LEYLINE_GRAMMARS must name that folder",
         dir.display()
     );
     dir

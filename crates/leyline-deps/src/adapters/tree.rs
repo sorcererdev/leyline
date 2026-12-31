@@ -66,9 +66,9 @@ use sorcerer_leyline_history::language_files;
 /// hashes derived; a file over the budget makes the half unavailable. So does an error
 /// of `deps`, an entry that does not decode included ([`Unavailable::Store`]): the
 /// dependency file is a cache, and a damaged one must not stop a syntactic answer: a
-/// failure that cannot be remembered is [`Unavailable::Store`] too. Only what would also fail a syntactic
-/// command is an `Err`: git cannot be read, or the language's grammar cannot be had
-/// from `grammars`, which is asked only when there is a file to parse.
+/// failure that cannot be remembered is [`Unavailable::Store`] too. Only what would also
+/// fail a syntactic command is an `Err`: git cannot be read, or the language's grammar
+/// cannot be had from `grammars`, which is asked only when there is a file to parse.
 #[allow(clippy::too_many_arguments)]
 pub fn deps_at<D: DepsStore, G: Grammars + ?Sized>(
     repo: &Repo,
