@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use common::{Out, run_in_env_any};
+use serde_json::{Value, json};
 use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -136,4 +137,142 @@ fn a_repositorys_own_language_folder_changes_nothing() {
     assert!(expected.contains("mean"), "{expected}");
     assert_eq!(answer(&own), expected);
     assert!(contents(&folder) == before, "the grammar folder changed");
+}
+
+/// `doctor`'s text and JSON with `LEYLINE_GRAMMARS` naming `grammars`, each exiting 0
+/// with nothing on stderr.
+fn doctor_of(r: &TestRepo, grammars: &Path) -> (String, Value) {
+    let stores = tempfile::tempdir().unwrap();
+    let store = stores.path().join("store.db");
+    let (text, code) = run(r, &store, grammars, &["doctor"]);
+    assert_eq!((code, text.stderr.as_str()), (0, ""), "the text");
+    let (json, code) = run(r, &store, grammars, &["doctor", "--json"]);
+    assert_eq!((code, json.stderr.as_str()), (0, ""), "the JSON");
+    let parsed =
+        serde_json::from_str(&json.stdout).unwrap_or_else(|e| panic!("{e}: {}", json.stdout));
+    (text.stdout, parsed)
+}
+
+/// The grammar lines of `doctor`'s text, in order.
+fn grammar_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| l.starts_with("  grammar: "))
+        .collect()
+}
+
+/// The `grammar` of each language of `doctor --json`, by name.
+fn grammars_json(v: &Value) -> Vec<(String, Value)> {
+    v["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            (
+                l["language"].as_str().unwrap().to_string(),
+                l["grammar"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// A folder that has the Python library and no other: `doctor` says Python's is there
+/// and where, and every other is not in the folder, in text and JSON, each line after
+/// its language's own; and the folder is byte for byte as it was.
+#[test]
+fn doctor_says_which_grammars_are_in_the_folder() {
+    let r = python_repo();
+    let folder = tempfile::tempdir().unwrap();
+    let python = common::tests_grammar("python");
+    let file = python.file_name().unwrap();
+    std::fs::copy(&python, folder.path().join(file)).unwrap();
+    let before = contents(folder.path());
+
+    let (text, json) = doctor_of(&r, folder.path());
+    let there = folder.path().join(file);
+    let not_in = format!("  grammar: not in {}", folder.path().display());
+    let mut expected: Vec<(&str, String)> = sorcerer_leyline_lang::all()
+        .iter()
+        .map(|language| {
+            let line = if language.name == "python" {
+                format!("  grammar: there ({})", there.display())
+            } else {
+                not_in.clone()
+            };
+            (language.name, line)
+        })
+        .collect();
+    expected.sort();
+    let lines: Vec<&str> = expected.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(grammar_lines(&text), lines, "{text}");
+    // Each after its own language's lines: Python's just before Rust's first line, and
+    // the last language's last.
+    assert!(
+        text.contains(&format!("  grammar: there ({})\nrust: ", there.display())),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(&format!("typescript: no indexer\n{not_in}\n")),
+        "{text}"
+    );
+
+    let expected_json: Vec<(String, Value)> = expected
+        .iter()
+        .map(|(name, _)| {
+            let grammar = if *name == "python" {
+                json!({ "state": "there", "path": there.display().to_string(), "why": null })
+            } else {
+                let theirs = common::tests_grammar(name);
+                let would_be = folder.path().join(theirs.file_name().unwrap());
+                json!({ "state": "absent", "path": would_be.display().to_string(), "why": null })
+            };
+            (name.to_string(), grammar)
+        })
+        .collect();
+    assert_eq!(grammars_json(&json), expected_json);
+    assert!(contents(folder.path()) == before, "the folder changed");
+}
+
+/// `LEYLINE_GRAMMARS` naming an empty folder, or one that is not there: `doctor` answers,
+/// saying each grammar is not in it, and makes nothing.
+#[test]
+fn doctor_answers_with_an_empty_or_missing_folder() {
+    let r = python_repo();
+    let empty = tempfile::tempdir().unwrap();
+    let missing = empty.path().join("missing");
+    for folder in [empty.path(), missing.as_path()] {
+        let (text, json) = doctor_of(&r, folder);
+        let not_in = format!("  grammar: not in {}", folder.display());
+        let count = sorcerer_leyline_lang::all().len();
+        assert_eq!(grammar_lines(&text), vec![not_in.as_str(); count], "{text}");
+        for (name, grammar) in grammars_json(&json) {
+            assert_eq!(grammar["state"], "absent", "{name}");
+            let path = PathBuf::from(grammar["path"].as_str().unwrap());
+            assert_eq!(path.parent(), Some(folder), "{name}");
+            assert_eq!(grammar["why"], Value::Null, "{name}");
+        }
+    }
+    assert_eq!(contents(empty.path()), Vec::new(), "nothing was made");
+}
+
+/// With the tests' folder, every grammar is there; the folder is byte for byte as it was.
+#[test]
+fn doctor_says_every_grammar_of_the_tests_folder_is_there() {
+    let r = python_repo();
+    let folder = testing::grammars_folder();
+    let before = contents(&folder);
+    let (text, json) = doctor_of(&r, &folder);
+    let mut names: Vec<&str> = sorcerer_leyline_lang::all()
+        .iter()
+        .map(|l| l.name)
+        .collect();
+    names.sort_unstable();
+    let lines: Vec<String> = names
+        .iter()
+        .map(|n| common::grammar_there_line(n).trim_end().to_string())
+        .collect();
+    assert_eq!(grammar_lines(&text), lines, "{text}");
+    for (name, grammar) in grammars_json(&json) {
+        assert_eq!(grammar, common::grammar_there_json(&name), "{name}");
+    }
+    assert!(contents(&folder) == before, "the tests' folder changed");
 }

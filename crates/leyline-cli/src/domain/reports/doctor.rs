@@ -1,5 +1,6 @@
 //! What `doctor` answers: the repository's git directory, the store and the dependency
-//! file as they are, and every language's indexer as it is found.
+//! file as they are, and every language's indexer as it is found and its grammar as it is
+//! on the machine.
 
 use std::path::PathBuf;
 
@@ -23,10 +24,30 @@ pub(crate) struct FileState {
     pub(crate) state: StoreState,
 }
 
-/// A language, and its indexer as found; `indexer` is None when the language has none.
+/// A language, its indexer as found, and its grammar as it is on the machine; `indexer`
+/// is None when the language has none.
 pub(crate) struct LanguageFound {
     pub(crate) language: &'static str,
     pub(crate) indexer: Option<IndexerFound>,
+    pub(crate) grammar: GrammarFound,
+}
+
+/// Where a language's grammar library is, and whether it is on the machine, as looked at
+/// without fetching it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GrammarFound {
+    /// The library is on the disk, at this path.
+    There(PathBuf),
+    /// The library is not on the disk; `path` is where it would be. `only_in` is the
+    /// folder grammars are loaded from, and only from, when one is named; None when they
+    /// come from the user's cache, fetched into at first use.
+    Absent {
+        path: PathBuf,
+        only_in: Option<PathBuf>,
+    },
+    /// Where the library would be cannot be told: why (no cache folder, or a language the
+    /// grammars do not have).
+    Unknown(String),
 }
 
 /// A language's indexer: found, by the same lookup the other commands make, or why not;

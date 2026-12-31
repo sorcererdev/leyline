@@ -143,6 +143,7 @@ fn the_variable_chooses_the_folder() {
 
     let set = CoreGrammars::from_environment(&with(Some(folder.path())), no_note());
     assert_eq!(folder_of(&set), folder.path());
+    assert_eq!(set.folder(), Some(folder.path()), "the folder is told");
 
     let cache = home.path().join("sorcerer").join("grammars");
     let empty = CoreGrammars::from_environment(&with(Some(Path::new(""))), no_note());
@@ -151,11 +152,20 @@ fn the_variable_chooses_the_folder() {
         cache,
         "an empty variable is the user's cache"
     );
+    assert_eq!(
+        empty.folder(),
+        None,
+        "the user's cache is no folder of its own"
+    );
     let unset = CoreGrammars::from_environment(&with(None), no_note());
     assert_eq!(folder_of(&unset), cache, "no variable is the user's cache");
+    assert_eq!(unset.folder(), None);
+    let named = CoreGrammars::in_folder(folder.path().to_path_buf());
+    assert_eq!(named.folder(), Some(folder.path()));
 
     // No variable at all: there is no cache folder, which is said, not guessed.
     let nothing = CoreGrammars::from_environment(&|_| None, no_note());
+    assert_eq!(nothing.folder(), None);
     let no = nothing.state(python).err().unwrap();
     assert_eq!(no.language, "python");
     assert!(

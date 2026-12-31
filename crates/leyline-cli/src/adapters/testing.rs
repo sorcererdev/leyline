@@ -24,11 +24,12 @@ use sorcerer_leyline_testkit::TestRepo;
 
 use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::{Env, GlobalOptions};
-use crate::domain::reports::doctor::{CopyState, SetupCopy};
+use crate::domain::reports::doctor::{CopyState, GrammarFound, SetupCopy};
 use crate::ports::asking::Asking;
 use crate::ports::clock::Clock;
 use crate::ports::deps_file::DepsFile;
 use crate::ports::environment::Environment;
+use crate::ports::grammar_states::GrammarStates;
 use crate::ports::indexers::Indexers;
 use crate::ports::installer::{Install, InstallFailure, Installed, Installer, SetupDone};
 use crate::ports::notes::{IndexerRun, Notes};
@@ -302,6 +303,18 @@ impl Indexers for HeardIndexers<'_> {
             folder: home.join("copy"),
             installed: CopyState::NotInstalled,
         }
+    }
+}
+
+/// Grammars' states for a use case's test: every language's library is there, as
+/// `pretend-NAME`. Each ask is said among the notes (`grammar_state NAME`). Nothing is
+/// looked at to answer.
+pub(crate) struct HeardGrammars<'h>(pub(crate) &'h Heard);
+
+impl GrammarStates for HeardGrammars<'_> {
+    fn state(&self, language: &'static Language) -> GrammarFound {
+        self.0.hear(format!("grammar_state {}", language.name));
+        GrammarFound::There(PathBuf::from(format!("pretend-{}", language.name)))
     }
 }
 

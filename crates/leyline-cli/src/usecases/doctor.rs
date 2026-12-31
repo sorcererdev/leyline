@@ -9,6 +9,7 @@ use crate::domain::reports::doctor::{
     Doctor, FileState, HelperFound, IndexerFound, LanguageFound, RecipeCopy,
 };
 use crate::ports::environment::Environment;
+use crate::ports::grammar_states::GrammarStates;
 use crate::ports::indexers::Indexers;
 
 /// What `doctor` is asked: the repository's git directory, and the store and the
@@ -21,15 +22,21 @@ pub(crate) struct Request {
 
 /// The request's repository and files, then every registered language in name order:
 /// its indexer found or why not, by the same lookup the other commands make; the copy
-/// `setup` installs, when it has a recipe; and each helper. Looks and makes nothing.
-pub(crate) fn doctor<I: Indexers, E: Environment>(
+/// `setup` installs, when it has a recipe; each helper; and its grammar, there or not.
+/// Looks and makes nothing, and fetches no grammar.
+pub(crate) fn doctor<I: Indexers, E: Environment, G: GrammarStates>(
     request: &Request,
     indexers: &I,
     environment: &E,
+    grammars: &G,
 ) -> Doctor {
     let languages = in_name_order()
         .into_iter()
-        .map(|language| language_found(language, indexers, environment))
+        .map(|language| LanguageFound {
+            language: language.name,
+            indexer: indexer_found(language, indexers, environment),
+            grammar: grammars.state(language),
+        })
         .collect();
     Doctor {
         repository: request.git_dir.clone(),
@@ -46,19 +53,14 @@ fn in_name_order() -> Vec<&'static Language> {
     languages
 }
 
-/// One language: none of the rest when it has no indexer; else the indexer found, then
-/// `setup`'s copy, then each helper, in that order.
-fn language_found<I: Indexers, E: Environment>(
+/// One language's indexer: None when it has none; else the indexer found, then `setup`'s
+/// copy, then each helper, in that order.
+fn indexer_found<I: Indexers, E: Environment>(
     language: &'static Language,
     indexers: &I,
     environment: &E,
-) -> LanguageFound {
-    let Some(config) = config_of(language) else {
-        return LanguageFound {
-            language: language.name,
-            indexer: None,
-        };
-    };
+) -> Option<IndexerFound> {
+    let config = config_of(language)?;
     let found = indexers.find(config);
     let path = environment.var("PATH");
     let recipe = recipe_copy(language, config, indexers, environment);
@@ -71,16 +73,13 @@ fn language_found<I: Indexers, E: Environment>(
             found: indexers.helper(helper, &env, path.as_deref()),
         })
         .collect();
-    LanguageFound {
-        language: language.name,
-        indexer: Some(IndexerFound {
-            indexer: config.indexer.clone(),
-            program_env: config.program_env.clone(),
-            found,
-            recipe,
-            helpers,
-        }),
-    }
+    Some(IndexerFound {
+        indexer: config.indexer.clone(),
+        program_env: config.program_env.clone(),
+        found,
+        recipe,
+        helpers,
+    })
 }
 
 /// The version `language`'s recipe pins and its copy in the user's folder, when a
@@ -106,8 +105,8 @@ mod tests {
     use sorcerer_leyline_store::domain::state::StoreState;
 
     use super::*;
-    use crate::adapters::testing::{Heard, HeardEnvironment, HeardIndexers};
-    use crate::domain::reports::doctor::{CopyState, SetupCopy};
+    use crate::adapters::testing::{Heard, HeardEnvironment, HeardGrammars, HeardIndexers};
+    use crate::domain::reports::doctor::{CopyState, GrammarFound, SetupCopy};
 
     /// A request whose store is absent and whose dependency file is at schema 3.
     fn request() -> Request {
@@ -132,17 +131,20 @@ mod tests {
             &request(),
             &HeardIndexers(&heard),
             &HeardEnvironment::new(&heard, home),
+            &HeardGrammars(&heard),
         );
         (report, heard.notes())
     }
 
     /// What is asked of each language, in name order, with a user's folder when `home`:
     /// for one with an indexer, the indexer, `PATH`, then the user's folder and the copy
-    /// when it has a recipe, then each helper.
+    /// when it has a recipe, then each helper; then, for every one, its grammar.
     fn asks_in_order(home: bool) -> Vec<String> {
         let mut asks = Vec::new();
         for language in in_name_order() {
+            let grammar = format!("grammar_state {}", language.name);
             let Some(config) = config_of(language) else {
+                asks.push(grammar);
                 continue;
             };
             asks.extend(["find".to_string(), "var PATH".to_string()]);
@@ -161,6 +163,7 @@ mod tests {
                     .iter()
                     .map(|h| format!("helper {}", h.program)),
             );
+            asks.push(grammar);
         }
         asks
     }
@@ -206,6 +209,17 @@ mod tests {
                 None => assert_eq!(reason.as_deref(), Some("no indexer")),
                 Some(_) => assert_eq!(reason, None),
             }
+        }
+    }
+
+    #[test]
+    fn each_language_carries_its_grammar_as_told() {
+        let (report, _) = doctor_with(Some(PathBuf::from("home")));
+        for language in &report.languages {
+            assert_eq!(
+                language.grammar,
+                GrammarFound::There(PathBuf::from(format!("pretend-{}", language.language)))
+            );
         }
     }
 

@@ -8,7 +8,7 @@ use sorcerer_leyline_deps::{Found, FoundBy};
 use sorcerer_leyline_history::Repo;
 use sorcerer_leyline_store::{SqliteDepsStore, SqliteStore};
 
-use crate::adapters::env::{GlobalOptions, start_dir, store_path};
+use crate::adapters::env::{GlobalOptions, grammars_in_force, start_dir, store_path};
 use crate::adapters::found_indexers::FoundIndexers;
 use crate::adapters::process_environment::ProcessEnvironment;
 use crate::cli::failure::Failure;
@@ -16,19 +16,25 @@ use crate::cli::format::Format;
 use crate::cli::render::json;
 use crate::domain::clean::clean;
 use crate::domain::reports::doctor::{
-    CopyState, Doctor, FileState, IndexerFound, LanguageFound, RecipeCopy, SetupCopy,
+    CopyState, Doctor, FileState, GrammarFound, IndexerFound, LanguageFound, RecipeCopy, SetupCopy,
 };
 use crate::error::Error;
 use crate::usecases::doctor::{Request, doctor};
 
 /// Finds the repository, looks at the store and the dependency file beside it without
 /// opening them for writing, asks the use case what is found of every language's
-/// indexer, and gives it in `format`.
+/// indexer and grammar, and gives it in `format`. The grammars are the process's one
+/// value, only asked where each library is: none is fetched.
 pub(crate) fn run(global: &GlobalOptions, format: Format) -> Result<String, Failure> {
     let repo = Repo::discover(&start_dir(global)).map_err(Error::from)?;
     let store = store_path(global, &repo);
     let request = request_of(&repo, &store);
-    let report = doctor(&request, &FoundIndexers, &ProcessEnvironment);
+    let report = doctor(
+        &request,
+        &FoundIndexers,
+        &ProcessEnvironment,
+        grammars_in_force(),
+    );
     match format {
         Format::Text => Ok(text(&report)),
         Format::Json => Ok(json(&report_json(&report))?),
@@ -76,27 +82,45 @@ fn text(report: &Doctor) -> String {
     out
 }
 
-/// A language's lines: its indexer, then, indented, `setup`'s copy and each helper.
+/// A language's lines: its indexer, then, indented, `setup`'s copy and each helper, and
+/// last its grammar.
 fn language_lines(l: &LanguageFound) -> String {
     let mut out = format!("{}: {}\n", l.language, clean(&first_line(l)));
-    let Some(indexer) = &l.indexer else {
-        return out;
-    };
-    if let Some(recipe) = &indexer.recipe {
-        out.push_str(&copy_line(recipe));
+    if let Some(indexer) = &l.indexer {
+        if let Some(recipe) = &indexer.recipe {
+            out.push_str(&copy_line(recipe));
+        }
+        for helper in &indexer.helpers {
+            let found = match &helper.found {
+                Some(path) => format!("found at {}", path.display()),
+                None => "not found".to_string(),
+            };
+            out.push_str(&format!(
+                "  {}: {}\n",
+                clean(&helper.program),
+                clean(&found)
+            ));
+        }
     }
-    for helper in &indexer.helpers {
-        let found = match &helper.found {
-            Some(path) => format!("found at {}", path.display()),
-            None => "not found".to_string(),
-        };
-        out.push_str(&format!(
-            "  {}: {}\n",
-            clean(&helper.program),
-            clean(&found)
-        ));
-    }
+    out.push_str(&grammar_line(&l.grammar));
     out
+}
+
+/// Where the grammar is; that it is not in the folder named; that it is not on this
+/// machine, and will be fetched; or that where it would be is not known, and why.
+fn grammar_line(grammar: &GrammarFound) -> String {
+    let said = match grammar {
+        GrammarFound::There(path) => format!("there ({})", path.display()),
+        GrammarFound::Absent {
+            only_in: Some(folder),
+            ..
+        } => format!("not in {}", folder.display()),
+        GrammarFound::Absent { only_in: None, .. } => {
+            "not on this machine (fetched at first use)".to_string()
+        }
+        GrammarFound::Unknown(why) => format!("not known ({why})"),
+    };
+    format!("  grammar: {}\n", clean(&said))
 }
 
 /// `no indexer`; the indexer found, where and which way, and its version; or the
@@ -198,6 +222,17 @@ pub(crate) struct DoctorLanguageJson {
     /// Each helper, in the order of the data file; null when the language has no
     /// indexer.
     pub(crate) helpers: Option<Vec<DoctorHelperJson>>,
+    /// The language's grammar on this machine.
+    pub(crate) grammar: DoctorGrammarJson,
+}
+
+/// A grammar's library: `there`, at `path`; `absent`, and `path` is where it would be; or
+/// `unknown`, with `path` null and `why` saying why. `why` is null unless `unknown`.
+#[derive(Serialize)]
+pub(crate) struct DoctorGrammarJson {
+    pub(crate) state: &'static str,
+    pub(crate) path: Option<String>,
+    pub(crate) why: Option<String>,
 }
 
 /// Where `setup`'s copy goes, and whether a whole copy is there.
@@ -260,6 +295,21 @@ fn language_json(l: &LanguageFound) -> DoctorLanguageJson {
                 })
                 .collect()
         }),
+        grammar: grammar_json(&l.grammar),
+    }
+}
+
+/// The grammar's entry.
+fn grammar_json(grammar: &GrammarFound) -> DoctorGrammarJson {
+    let (state, path, why) = match grammar {
+        GrammarFound::There(path) => ("there", Some(path), None),
+        GrammarFound::Absent { path, .. } => ("absent", Some(path), None),
+        GrammarFound::Unknown(why) => ("unknown", None, Some(why.clone())),
+    };
+    DoctorGrammarJson {
+        state,
+        path: path.map(|p| p.display().to_string()),
+        why,
     }
 }
 
@@ -269,5 +319,89 @@ fn way(by: FoundBy) -> &'static str {
         FoundBy::Variable => "variable",
         FoundBy::Setup => "setup",
         FoundBy::Path => "path",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// The four states, as `doctor` words them: the default mode's absent and unknown are
+    /// built here, since the program is never run in the mode that fetches.
+    fn four() -> [(GrammarFound, &'static str, serde_json::Value); 4] {
+        let lib = PathBuf::from("cache").join("lib-1");
+        let path = lib.display().to_string();
+        [
+            (
+                GrammarFound::There(lib.clone()),
+                "  grammar: there (PATH)\n",
+                serde_json::json!({ "state": "there", "path": path, "why": null }),
+            ),
+            (
+                GrammarFound::Absent {
+                    path: lib.clone(),
+                    only_in: None,
+                },
+                "  grammar: not on this machine (fetched at first use)\n",
+                serde_json::json!({ "state": "absent", "path": path, "why": null }),
+            ),
+            (
+                GrammarFound::Absent {
+                    path: lib.clone(),
+                    only_in: Some(PathBuf::from("cache")),
+                },
+                "  grammar: not in cache\n",
+                serde_json::json!({ "state": "absent", "path": path, "why": null }),
+            ),
+            (
+                GrammarFound::Unknown("there is no place for the grammar cache".to_string()),
+                "  grammar: not known (there is no place for the grammar cache)\n",
+                serde_json::json!({
+                    "state": "unknown", "path": null,
+                    "why": "there is no place for the grammar cache"
+                }),
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_state_is_worded_in_text_and_json() {
+        for (grammar, line, json) in four() {
+            let path = PathBuf::from("cache").join("lib-1").display().to_string();
+            assert_eq!(grammar_line(&grammar), line.replace("PATH", &path));
+            assert_eq!(
+                serde_json::to_value(grammar_json(&grammar)).unwrap(),
+                json,
+                "{grammar:?}"
+            );
+        }
+    }
+
+    /// A language with no indexer still ends with its grammar's line (one with an indexer
+    /// has it after the helpers, as the program's tests show).
+    #[test]
+    fn the_grammar_line_comes_last_in_a_language() {
+        let grammar = GrammarFound::Absent {
+            path: PathBuf::from("lib"),
+            only_in: None,
+        };
+        let bare = LanguageFound {
+            language: "synthetic",
+            indexer: None,
+            grammar: grammar.clone(),
+        };
+        assert_eq!(
+            language_lines(&bare),
+            "synthetic: no indexer\n  grammar: not on this machine (fetched at first use)\n"
+        );
+    }
+
+    /// What cannot be shown is escaped in the line, as every other line of `doctor`.
+    #[test]
+    fn a_grammar_line_is_cleaned() {
+        let line = grammar_line(&GrammarFound::Unknown("a\nb".to_string()));
+        assert!(!line.trim_end().contains('\n'), "{line}");
     }
 }

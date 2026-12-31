@@ -108,6 +108,15 @@ impl CoreGrammars {
         })
     }
 
+    /// The folder named by `LEYLINE_GRAMMARS`, the only one grammars are loaded from;
+    /// None for the user's cache, which the core fetches into.
+    pub fn folder(&self) -> Option<&Path> {
+        match &self.from {
+            Place::Folder(dir, _) => Some(dir),
+            Place::UserCache(_) => None,
+        }
+    }
+
     fn cache(&self) -> &GrammarCache {
         match &self.from {
             Place::Folder(_, cache) | Place::UserCache(cache) => cache,

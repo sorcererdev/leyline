@@ -8,6 +8,7 @@ pub(crate) mod disk_folder;
 pub(crate) mod disk_pages;
 pub(crate) mod env;
 pub(crate) mod found_indexers;
+pub(crate) mod grammar_states;
 pub(crate) mod half_words;
 pub(crate) mod json_text;
 pub(crate) mod live;

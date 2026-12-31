@@ -123,9 +123,10 @@ pub(crate) type GrammarsInForce = sorcerer_leyline_lang::CoreGrammars;
 /// variables, kept for the life of the process, and lent from here to every use case and
 /// adapter that parses, the threads of `city --watch` among them. Each `Env` holds it, so
 /// each command, and each answer of `city --watch`, parses with the same one, and a
-/// language is made ready once. Making it cannot fail and loads nothing: a grammar is had
-/// at the first file of its language.
-fn grammars_in_force() -> &'static GrammarsInForce {
+/// language is made ready once; `doctor`, which builds no `Env`, asks it where each
+/// grammar is. Making it cannot fail and loads nothing: a grammar is had at the first file
+/// of its language.
+pub(crate) fn grammars_in_force() -> &'static GrammarsInForce {
     static GRAMMARS: OnceLock<GrammarsInForce> = OnceLock::new();
     GRAMMARS.get_or_init(made_from_the_environment)
 }
