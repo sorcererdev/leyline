@@ -792,6 +792,26 @@ The rest are the design's calls, approved with the design:
   the grammar, which is code that runs.
 - The design: `docs/design/2026-12-31-monorepo-rules-part4-languages.md`.
 
+Two calls made in the build, after the final review, not the owner's decisions:
+
+- **A relative `LEYLINE_GRAMMARS` is refused.** Found: it was read from the directory
+  leyline runs in, normally the repository being read, and a library's file name can be
+  computed by anyone, so a repository could carry one there and have it loaded, a
+  failure the design names. Leyline now fails every ask for a grammar with a reason
+  that says the variable must be an absolute path; `doctor` says each grammar is not
+  known. A relative value of the variables the user's cache is found by is ignored, as
+  if unset.
+- **The core is never let start `git` under git's own variables.** Found: with
+  `GIT_DIR` and `GIT_INDEX_FILE` set, as git sets them for a hook in a linked worktree,
+  the core's build from source (`git init`, `fetch`, `checkout` in a folder of its
+  cache) acted on the user's repository instead: its worktree left at the grammar's
+  commit, the repository made shallow, its index rewritten. When any of git's
+  repository variables is set, Leyline hands the core the pin with no address, so only
+  the download is tried, and a grammar that then cannot be had says which variable
+  kept the build from being tried and what helps. The fault is the core's (its `git`
+  should drop those variables, as Leyline's own test kit does) and has not yet been
+  reported to it.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational

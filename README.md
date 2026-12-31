@@ -140,19 +140,29 @@ reads a language needs the network, and `git` and a C compiler where the downloa
 be had. A grammar already in the cache prints nothing and fetches nothing. A library in
 the cache is trusted by its name, which holds the revision, the grammar format, the
 system and the processor. A repository's own language files (`.sorcerer/languages`)
-are never read, so a repository cannot choose a grammar.
+are never read, so a repository cannot choose a grammar. A relative `XDG_CACHE_HOME`,
+`HOME` or `LOCALAPPDATA` is ignored, as if unset, so that the cache is never inside the
+repository being read. When one of git's own repository variables is set, as git sets
+`GIT_DIR` for a hook, the build from source is not tried, since the core's `git` would
+act on that repository; only the download is.
 
 When `LEYLINE_GRAMMARS` names a folder, grammars are loaded from that folder only, and
 nothing is ever fetched or built. The folder has the cache's layout, so a copy of the
-cache works: that is how to prepare a machine with no network. A relative path is read
-from the directory leyline is run from, not from `-C DIR`. Empty, the variable is as if
-unset.
+cache works: that is how to prepare a machine with no network. The copy must come from a
+machine of the same system, processor and grammar format, since a library's name holds
+all three. The path must be absolute: a relative one would be read from the directory
+leyline runs in, normally the repository being read, so every command that parses
+refuses it, saying so, and `doctor` says each grammar is not known. Empty, the variable
+is as if unset. Inside this repository, `cargo run` is in folder mode, since
+`.cargo/config.toml` sets the variable for it as for the tests.
 
 A grammar that cannot be had stops the command: nothing on stdout, exit status 1, and on
 stderr `leyline: the python grammar could not be had: ` and the reason, which says what
 to install or set (with `LEYLINE_GRAMMARS`, `<folder> has no python grammar`). A command
 never goes on without a file's definitions. A command that parses nothing, such as
-`doctor`, needs no grammar.
+`doctor`, needs no grammar. In `city --watch`, a failure the core remembers for the
+process (a download that failed on a machine with no C compiler, a library that would not
+load) lasts until the command is started again.
 
 List the definitions at a revision (`--at`, default `HEAD`), optionally only those in a
 file or under a directory. The path is read like git reads one: relative to the directory
