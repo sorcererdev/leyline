@@ -335,11 +335,12 @@ narrower, so the compiler still says when nothing calls a function.
     process's one value (of the type `GrammarsInForce`, which is `CoreGrammars`) from
     the process's variables at the first need and keeps it, and each `Env` holds it. It
     says the line on stderr before the core fetches a grammar. In the crate's unit
-    tests it is the tests' folder alone. From there it is lent, never made again: to the use cases
-    in the `RepoView` of `Env::reading` and `Env::view`, to `DiskFolder`, to the
-    live city's readings of the folder through its `Source`, on whichever thread
-    reads, and to `doctor`, which asks it where each grammar is. A grammar that cannot be had is the command's error, said as a store that
-    cannot be opened is.
+    tests it is the tests' folder alone. From there it is lent, never made again: to
+    the use cases in the `RepoView` of `Env::reading` and `Env::view`, to
+    `DiskFolder`, to the live city's readings of the folder through its `Source`, on
+    whichever thread reads, and to `doctor`, which asks it where each grammar is. A
+    grammar that cannot be had is the command's error, said as a store that cannot be
+    opened is.
   - one file a port's adapter, named in "The ports".
   - `live/`: `city --watch` (see below).
   - `disk_pages.rs`: `city`'s page and its description written to the disk.

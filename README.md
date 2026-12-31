@@ -47,13 +47,15 @@ and these on Linux only:
   layers and the rule are in [docs/layers.md](docs/layers.md).
 
 Run `scripts/test-grammars.sh` once before the first `cargo test`. It builds the grammars
-the tests load into `target/test-grammars` (into `test-grammars` under
-`$CARGO_TARGET_DIR` when that is set; then set `LEYLINE_GRAMMARS` to that folder): the
-core fetches each grammar's source at the commit it pins, with `git`, and compiles it with
-a C compiler, so the script needs `git`, a C compiler and the network. It does nothing for
-a grammar already built; run it again when the core's version changes.
-`.cargo/config.toml` points `LEYLINE_GRAMMARS` at that folder for cargo, so no test
-fetches anything. Without the folder, the tests fail and name the script.
+the tests load into `target/test-grammars`, or into `$CARGO_TARGET_DIR/test-grammars`
+when `CARGO_TARGET_DIR` is set: the core fetches each grammar's source at the commit it
+pins, with `git`, and compiles it with a C compiler, so the script needs `git`, a C
+compiler and the network. It does nothing for a grammar already built; run it again when
+the core's version changes. `.cargo/config.toml` sets `LEYLINE_GRAMMARS` for cargo to
+`target/test-grammars` in the repository, and only to that, so no test fetches anything.
+With `CARGO_TARGET_DIR` set, set `LEYLINE_GRAMMARS` yourself to
+`$CARGO_TARGET_DIR/test-grammars`; a variable already set wins over the config. Without
+the folder, the tests fail and name the script.
 
 With `LEYLINE_REQUIRE_TOOLS=1`, a test that lacks a tool fails instead of saying it did
 not run. The tools are ruff 0.15.4 and ormolu 0.9.0.0. A test that cannot run on a
@@ -745,9 +747,9 @@ installed and its folder, and each helper, found or not; and last, for every lan
 where its grammar's library is and whether it is there: `there (PATH)`, `not on this
 machine (fetched at first use)`, `not in FOLDER` when `LEYLINE_GRAMMARS` names a folder,
 or `not known (WHY)` when where it would be cannot be told, as when no cache folder is
-named (no `XDG_CACHE_HOME` or `HOME`; on Windows, no `LOCALAPPDATA`). `doctor` fetches no grammar. In the library's name, `<key>`
-stands for 16 hex digits made from the revision, the grammar format, the system and the
-processor:
+named (no `XDG_CACHE_HOME` or `HOME`; on Windows, no `LOCALAPPDATA`). `doctor` fetches
+no grammar. In the library's name, `<key>` stands for 16 hex digits made from the
+revision, the grammar format, the system and the processor:
 
 ```console
 $ leyline doctor

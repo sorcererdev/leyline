@@ -760,25 +760,29 @@ the engine's code did not change.
 
 ## Languages from the core, decided 31 December 2026
 
+The owner decided two things:
+
+- **A grammar not on the machine is fetched at its first use,** as the monorepo's other
+  tools do. Leyline's rule that only `setup` uses the network gains this one exception.
+- **The tests' grammars are built from the pinned sources by a script,**
+  `scripts/test-grammars.sh`, the monorepo's way, not downloaded prebuilt.
+
+The rest are the design's calls, approved with the design:
+
 - **No grammar is compiled into Leyline.** Each is a shared library, loaded at run time
   through the monorepo's core crate, `sorcerer-core`, at exactly 0.17.1. Only the
   grammar comes from the core: Leyline's rule files stay in `languages/`, so no hash
   moved and no store needs rebuilding.
-- **A grammar not on the machine is fetched at its first use,** as the monorepo's other
-  tools do. Decided by the owner. The core downloads the library from the monorepo's
+- **How a first use fetches.** The core downloads the library from the monorepo's
   release for its version and checks its SHA-256, from the same release; when that
   fails, it fetches the pinned source with `git` and compiles it with the first of `cc`,
-  `gcc` and `clang`. A line on stderr says so first. Leyline's rule that only `setup`
-  uses the network gains this one exception.
-- **The tests' grammars are built from the pinned sources by a script,**
-  `scripts/test-grammars.sh`, the monorepo's way, not downloaded prebuilt. Decided by the
-  owner. No test touches the network. CI runs the script on each system, and one step on
+  `gcc` and `clang`. A line on stderr says so first.
+- **No test touches the network.** CI runs the script on each system, and one step on
   each system does the real fetch, with an empty cache.
 - **A grammar library in the user's cache, or in the folder `LEYLINE_GRAMMARS` names, is
-  trusted by its name,** as the design says. The name holds the revision, the grammar
-  format's number, the system and the processor. A library is code that runs inside
-  Leyline; one that was downloaded is trusted as far as GitHub's https and the release
-  are.
+  trusted by its name.** The name holds the revision, the grammar format's number, the
+  system and the processor. A library is code that runs inside Leyline; one that was
+  downloaded is trusted as far as GitHub's https and the release are.
 - **A grammar that cannot be had stops the command,** with exit 1 and the core's reason.
   A command never goes on without a file's definitions: a store filled that way would be
   wrong and nothing would say so.

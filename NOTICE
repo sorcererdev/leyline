@@ -5,4 +5,7 @@ Language queries taken from other projects (languages/*/SOURCES):
 - tree-sitter-python (the Python query): MIT, Copyright Max Brunsfeld
 - Olifant (the Haskell query): Apache-2.0
 
+Licence file kept with the Python query, from Olifant (languages/python/SOURCES):
+- nvim-treesitter: Apache-2.0 (Olifant's for its textobjects.scm, not copied here)
+
 No grammar is shipped: each is loaded at run time through sorcerer-core.
