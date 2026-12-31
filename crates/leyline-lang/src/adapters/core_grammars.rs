@@ -497,47 +497,71 @@ mod tests {
     }
 
     /// A relative value of a variable the user's cache is read from is left out, as if
-    /// it were not set: the cache is never a relative folder, and with every value
-    /// relative there is none.
+    /// it were not set: the cache is never a relative folder. Which of the variables the
+    /// core reads, and whether one has another to fall back on, is the core's and differs
+    /// by system; so with each variable made relative in turn, the cache is either under
+    /// the home folder the others name, or there is none, which is said; never in the
+    /// relative folder. With every value absolute the cache is under the home folder, and
+    /// with every value relative there is none.
     #[test]
     fn a_relative_cache_variable_is_left_out() {
         let home = tempfile::tempdir().unwrap();
+        let relative = "in-the-repository";
         let language = by_name(TEST_GRAMMAR).unwrap();
         let names: Vec<&str> = user_dir_vars(Path::new(""))
             .into_iter()
             .map(|(n, _)| n)
             .collect();
-        for relative in &names {
+        // The cache as the variables say, each named one relative and the others `home`:
+        // the library's path, or why there is no cache folder.
+        let cache_with = |made_relative: &[&str]| {
             let var = |name: &str| -> Option<OsString> {
-                if name == *relative {
-                    Some(OsString::from("in-the-repository"))
+                if made_relative.contains(&name) {
+                    Some(OsString::from(relative))
                 } else if names.contains(&name) {
                     Some(home.path().as_os_str().to_os_string())
                 } else {
                     None
                 }
             };
-            let grammars = CoreGrammars::from_environment(&var, no_note());
-            let (GrammarState::There(library) | GrammarState::NotThere(library)) =
-                grammars.state(language).unwrap();
-            assert!(
-                library.starts_with(home.path()),
-                "{relative}: {}",
-                library.display()
-            );
-        }
-        let all_relative = |name: &str| -> Option<OsString> {
-            names
-                .contains(&name)
-                .then(|| OsString::from("in-the-repository"))
+            match CoreGrammars::from_environment(&var, no_note()).state(language) {
+                Ok(GrammarState::There(library) | GrammarState::NotThere(library)) => Ok(library),
+                Err(no) => Err(no.why),
+            }
         };
-        let grammars = CoreGrammars::from_environment(&all_relative, no_note());
-        let no = grammars.state(language).err().unwrap();
+        let no_cache_folder =
+            |why: &str| why.starts_with("there is no place for the grammar cache");
+
+        let all_absolute = cache_with(&[]).unwrap_or_else(|why| panic!("{why}"));
         assert!(
-            no.why.contains("no place for the grammar cache"),
+            all_absolute.starts_with(home.path()),
             "{}",
-            no.why
+            all_absolute.display()
         );
+
+        let mut under_home = 0;
+        for name in &names {
+            match cache_with(&[name]) {
+                Ok(library) => {
+                    assert!(
+                        library.starts_with(home.path()),
+                        "{name} relative: {}",
+                        library.display()
+                    );
+                    under_home += 1;
+                }
+                Err(why) => assert!(no_cache_folder(&why), "{name} relative: {why}"),
+            }
+        }
+        assert!(
+            under_home > 0,
+            "no variable made relative left a cache under home"
+        );
+
+        let why = cache_with(&names)
+            .err()
+            .unwrap_or_else(|| panic!("a cache with every value relative"));
+        assert!(no_cache_folder(&why), "{why}");
         assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
     }
 
