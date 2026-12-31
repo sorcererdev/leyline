@@ -232,11 +232,13 @@ fn message(line: &str) -> Value {
     json_of(line.strip_prefix("data: ").unwrap_or(line).trim_end())
 }
 
-/// Does `save` while answer `n` is current and followed, and gives the number of the
-/// next answer and the time from the moment `save` returned to the moment the stream
-/// said that answer is current. Fails when no answer follows within 30 seconds, or one
-/// cannot be made.
+/// Does `save` while answer `n` is current and followed, the command at rest
+/// ([`Watching::at_rest`]: a reading the one before owes has come and gone), and gives
+/// the number of the next answer and the time from the moment `save` returned to the
+/// moment the stream said that answer is current. Fails when no answer follows within
+/// 30 seconds, or one cannot be made.
 fn save_to_answer(w: &Watching, n: u64, save: impl FnOnce()) -> (u64, Duration) {
+    w.at_rest();
     let mut events = w.events();
     let first = json_of(&events.next_message());
     assert_eq!(first["state"], "following", "{first}");
