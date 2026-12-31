@@ -5,7 +5,8 @@ Grammar: tree-sitter-md 0.5.4 (https://github.com/tree-sitter-grammars/tree-sitt
   revision 41ff24a6c775492c543b09228aeb98d1cd2b3a0f,
   licence MIT, its block grammar (LANGUAGE); the inline grammar (INLINE_LANGUAGE) is
   not used. No file of it is copied into this directory.
-Crate used: tree-sitter-md 0.5.4 with tree-sitter 0.25 (loads without pinning).
+Loaded from: sorcerer-core 0.17.1, at run time, at the core's pin for this language,
+  which is the revision above. No grammar is compiled into Leyline.
 
 A Markdown file's definitions are its sections (no likeness.toml or tests.toml: prose
 has no literals to compare and no test code). The grammar's `section` is a heading and

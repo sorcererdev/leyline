@@ -56,6 +56,10 @@ In all three inner layers, nothing may write to the terminal: `println!`, `print
 the sorted crates, only the command-line crate's `cli/` and `adapters/` write to the
 terminal.
 
+In all three inner layers, `sorcerer_core::adapters` may not be named either: it is
+where the core (`sorcerer-core`) loads grammars and reaches the disk and the network.
+The core's `domain` and `ports` may be named there.
+
 A port may name `std::fs` or a path, since what it passes may be about the disk; it may
 not do the work. The work is the adapter's.
 
@@ -110,8 +114,9 @@ Its `domain/` holds a language's data and the parsing. Where a grammar comes fro
 behind a port. Parsing a file with a grammar in hand is a computation, so it is domain.
 
 - `crates/leyline-lang/src/domain/registry.rs`: the languages and their data files, as
-  `Language`, which needs no grammar. It is the only file that names a language, so the
-  grammars compiled into the program are named here too, for the adapter to reach.
+  `Language`, which needs no grammar. It is the only file that names a language. No
+  grammar is compiled into the program: the adapter asks the core for the grammar of the
+  language of the same name.
 - `crates/leyline-lang/src/domain/ready.rs`: `Ready`, a language with its grammar, the
   tags query and the other queries compiled for it. Its files are checked against the
   grammar when it is made. The functions that parse take a `Ready`.
@@ -127,11 +132,15 @@ behind a port. Parsing a file with a grammar in hand is a computation, so it is 
 - `crates/leyline-lang/src/domain/address.rs`: addresses such as `path:Qualified.name`.
 - `crates/leyline-lang/src/ports/grammars.rs`: the port `Grammars`, which gives a
   language's `Ready`, or says why its grammar could not be had (`NoGrammar`).
-- `crates/leyline-lang/src/adapters/compiled_in.rs`: `CompiledIn`, the port over the
-  grammars compiled into the program. It makes each language ready once for the process.
-  For now it also lets a `Language` stand for its `Ready`, so that crates which still
-  parse with a `Language` compile; the feature `strict` turns that off.
-- `crates/leyline-lang/src/adapters/testing.rs`: the grammars the tests use, and a
+- `crates/leyline-lang/src/adapters/core_grammars.rs`: `CoreGrammars`, the port over
+  the core's grammars, each a shared library loaded at the first file of its language.
+  With `LEYLINE_GRAMMARS` naming a folder it loads only from that folder; else from the
+  user's cache, which the core fetches into on first use. It makes each language ready
+  once for the value. `state` says where a language's library is and whether it is
+  there, and fetches nothing. It is the only file under `crates/*/src` that names the
+  core, but for the testkit's program that builds the tests' grammars.
+- `crates/leyline-lang/src/adapters/testing.rs`: the grammars the tests use, from the
+  folder `LEYLINE_GRAMMARS` names (`scripts/test-grammars.sh` builds it), and a
   registered language ready by its name.
 
 `crates/leyline-lang/src/budget.rs` sits outside the layers (see below).
@@ -323,11 +332,13 @@ narrower, so the compiler still says when nothing calls a function.
     them, before the store is made (`changed_request.rs` and `city_description.rs` for
     `changed` and `city`).
     It is also the one place the grammars are made: `grammars_in_force` makes the
-    process's one value (of the type `GrammarsInForce`) at the first need and keeps it,
-    and each `Env` holds it. From there it is lent, never made again: to the use cases
-    in the `RepoView` of `Env::reading` and `Env::view`, to `DiskFolder`, and to the
+    process's one value (of the type `GrammarsInForce`, which is `CoreGrammars`) from
+    the process's variables at the first need and keeps it, and each `Env` holds it. It
+    says the line on stderr before the core fetches a grammar. In the crate's unit
+    tests it is the tests' folder alone. From there it is lent, never made again: to the use cases
+    in the `RepoView` of `Env::reading` and `Env::view`, to `DiskFolder`, to the
     live city's readings of the folder through its `Source`, on whichever thread
-    reads. A grammar that cannot be had is the command's error, said as a store that
+    reads, and to `doctor`, which asks it where each grammar is. A grammar that cannot be had is the command's error, said as a store that
     cannot be opened is.
   - one file a port's adapter, named in "The ports".
   - `live/`: `city --watch` (see below).
@@ -430,15 +441,14 @@ pub fn lineages_at<S: Store + LineageStore, R: Repository>(
 
 So a call through a port is as direct as a call on the type behind it.
 
-Three ports were written for the layers of the libraries, and eleven for the command
+Three ports were written for the layers of the libraries, and twelve for the command
 line's (see "The command line's ports" below). The libraries' three:
 
 - **The grammar port**, `crates/leyline-lang/src/ports/grammars.rs`. The trait
   `Grammars` takes a language's data and gives it ready to parse, or says why its grammar
   could not be had. It is asked from many threads at once, and gives each language the
-  same `Ready` every time. `CompiledIn` implements it in
-  `crates/leyline-lang/src/adapters/compiled_in.rs`, with the grammars compiled into the
-  program.
+  same `Ready` every time. `CoreGrammars` implements it in
+  `crates/leyline-lang/src/adapters/core_grammars.rs`, with the grammars the core loads.
 
 - **The git port**, `crates/leyline-history/src/ports/repository.rs`. The trait
   `Repository` is a git repository as the use cases read it, shared between threads: the
@@ -496,6 +506,7 @@ through the libraries' ports, and the rest through ports of their own, one file 
 | `Environment` (`environment.rs`) | the process's variables and the user's folder, for `doctor` and `setup` | `ProcessEnvironment` (`process_environment.rs`) |
 | `Installer` (`installer.rs`) | a language's indexer installed and proved, for `setup` | `DepsInstaller` (`deps_installer.rs`), over the dependency crate's `setup` |
 | `Said` (`said.rs`) | `setup`'s lines, each out before the step it describes | `StdoutLines` (`stdout_lines.rs`) |
+| `GrammarStates` (`grammar_states.rs`) | where a language's grammar library is and whether it is there, for `doctor`; nothing is fetched to tell | `CoreGrammars` itself (`grammar_states.rs`) |
 
 Two more files hold structs that lend ports to a use case, and no trait:
 `reading.rs` (`Reading` and `RepoView`: the repository, the indexing options, the notes,
@@ -513,7 +524,7 @@ real store in a folder of its own into what a use case reads. A test may still u
 real adapter where it needs one, as the test of `defs` uses `EnvTypedPaths`. `Bench`
 parses with the tests' grammars; `CountingGrammars` and `RefusingGrammars` stand in for
 them where a test asks which languages were asked for, or what a grammar that cannot be
-had does.
+had does, and `HeardGrammars` stands in for `GrammarStates`.
 
 ## Files outside the layers
 
@@ -602,6 +613,8 @@ the Perl below it is what is really refused.
 - In `domain/` and `usecases/`, the names of the outside world listed above, also as
   items of a `use std::{…}` group.
 - In the inner layers, the names that write to the terminal.
+- In the inner layers, `sorcerer_core::adapters`, also as an item of a
+  `use sorcerer_core::{…}` group.
 
 Each refusal is one line, `FILE:LINE: LAYER may not use WHAT` or `FILE: WHY`, and the
 check exits 1.

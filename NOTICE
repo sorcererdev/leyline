@@ -1,14 +1,8 @@
 Leyline
 Copyright 2026 The sorcerer authors
 
-Shipped language grammars and queries (languages/*/SOURCES):
-- tree-sitter-python: MIT, Copyright Max Brunsfeld
-- nvim-treesitter: Apache-2.0
-- tree-sitter-haskell: MIT, Copyright Max Brunsfeld
-- tree-sitter-rust: MIT, Copyright Maxim Sokolov
+Language queries taken from other projects (languages/*/SOURCES):
+- tree-sitter-python (the Python query): MIT, Copyright Max Brunsfeld
 - Olifant (the Haskell query): Apache-2.0
-- tree-sitter-javascript: MIT, Copyright Max Brunsfeld
-- tree-sitter-typescript: MIT, Copyright Max Brunsfeld
-- tree-sitter-json: MIT, Copyright Max Brunsfeld
-- tree-sitter-toml-ng: MIT, Copyright Ika
-- tree-sitter-md: MIT, Copyright Matthias Deiml
+
+No grammar is shipped: each is loaded at run time through sorcerer-core.

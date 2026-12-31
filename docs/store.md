@@ -63,9 +63,10 @@ old and new results are never mixed.
      directories are left out, what is a definition and what a module is called.
 
    It does not cover `DUPES_MIN_SIZE` (it changes no lineage) or `--file-budget` (a run
-   either fails or gives the result any other budget gives). A grammar is a compiled
-   dependency: a change to one that changes a hash comes with a new normalisation
-   version.
+   either fails or gives the result any other budget gives), or the grammar: a grammar
+   is loaded at run time at the revision the core pins, and the core is required at
+   exactly one version, so a new grammar comes only with a new core, and a change to
+   one that changes a hash comes with a new normalisation version.
 3. **A shallow clone that was deepened.** A commit whose parent is missing from the
    repository is indexed as if it had none, and is marked. When a later run finds a
    marked commit whose parents are now all present, every commit, state and event is
