@@ -2,11 +2,12 @@
 //! Rust. Formatting differences of layout hash the same, real changes do not. Each row
 //! is a language, a definition name and source, then another name and source.
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{Hash, Idents, analyze, normalized_text};
 
 /// The `shape` of definition `name` in `src` of `language`, and its normalised text.
 fn shape(language: &str, name: &str, src: &str) -> (Hash, String) {
-    let lang = sorcerer_leyline_lang::by_name(language).unwrap();
+    let lang = testing::ready(language);
     let file = analyze(lang, src.as_bytes());
     assert!(
         file.defs.iter().all(|d| !d.partial),

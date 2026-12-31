@@ -106,11 +106,15 @@ times a `//!` note on the whole module).
 
 ### `leyline-lang`: languages and definitions
 
-All of it is `domain/`. Parsing a file with a grammar compiled into the program is a
-computation, so it is domain.
+Its `domain/` holds a language's data and the parsing. Where a grammar comes from is
+behind a port. Parsing a file with a grammar in hand is a computation, so it is domain.
 
-- `crates/leyline-lang/src/domain/registry.rs`: the languages and their data files. It is
-  the only file that names a language.
+- `crates/leyline-lang/src/domain/registry.rs`: the languages and their data files, as
+  `Language`, which needs no grammar. It is the only file that names a language, so the
+  grammars compiled into the program are named here too, for the adapter to reach.
+- `crates/leyline-lang/src/domain/ready.rs`: `Ready`, a language with its grammar, the
+  tags query and the other queries compiled for it. Its files are checked against the
+  grammar when it is made. The functions that parse take a `Ready`.
 - `crates/leyline-lang/src/domain/config.rs`: a language's data file, as types.
 - `crates/leyline-lang/src/domain/extract.rs`: the definitions of a source file
   (`analyze`, `analyze_within`).
@@ -121,6 +125,14 @@ computation, so it is domain.
 - `crates/leyline-lang/src/domain/normalize.rs` and `hash.rs`: the normalised text of a
   definition and its hashes.
 - `crates/leyline-lang/src/domain/address.rs`: addresses such as `path:Qualified.name`.
+- `crates/leyline-lang/src/ports/grammars.rs`: the port `Grammars`, which gives a
+  language's `Ready`, or says why its grammar could not be had (`NoGrammar`).
+- `crates/leyline-lang/src/adapters/compiled_in.rs`: `CompiledIn`, the port over the
+  grammars compiled into the program. It makes each language ready once for the process.
+  For now it also lets a `Language` stand for its `Ready`, so that crates which still
+  parse with a `Language` compile; the feature `strict` turns that off.
+- `crates/leyline-lang/src/adapters/testing.rs`: the grammars the tests use, and a
+  registered language ready by its name.
 
 `crates/leyline-lang/src/budget.rs` sits outside the layers (see below).
 
@@ -411,8 +423,15 @@ pub fn lineages_at<S: Store + LineageStore, R: Repository>(
 
 So a call through a port is as direct as a call on the type behind it.
 
-Two ports were written for the layers of the libraries, and eleven for the command
-line's (see "The command line's ports" below). The libraries' two:
+Three ports were written for the layers of the libraries, and eleven for the command
+line's (see "The command line's ports" below). The libraries' three:
+
+- **The grammar port**, `crates/leyline-lang/src/ports/grammars.rs`. The trait
+  `Grammars` takes a language's data and gives it ready to parse, or says why its grammar
+  could not be had. It is asked from many threads at once, and gives each language the
+  same `Ready` every time. `CompiledIn` implements it in
+  `crates/leyline-lang/src/adapters/compiled_in.rs`, with the grammars compiled into the
+  program.
 
 - **The git port**, `crates/leyline-history/src/ports/repository.rs`. The trait
   `Repository` is a git repository as the use cases read it, shared between threads: the

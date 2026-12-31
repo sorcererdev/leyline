@@ -2,10 +2,11 @@
 //! The grammar makes such a comment the last child of the previous table; the lead scan
 //! hands it over. Comments stay in no hash.
 
-use sorcerer_leyline_lang::{Definition, Language, analyze};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Definition, Ready, analyze};
 
-fn toml() -> &'static Language {
-    sorcerer_leyline_lang::by_name("toml").unwrap()
+fn toml() -> &'static Ready {
+    testing::ready("toml")
 }
 
 /// The definition named `name` in `src`.

@@ -8,6 +8,12 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Transitional: without it, a language's data turns into the language ready to parse it
+# (`Deref`), so that crates which still parse with a language's data compile as they
+# are. With it, that is gone, and only a language had through the port parses.
+strict = []
+
 [dependencies]
 blake3 = "1.8"
 globset = "0.4"

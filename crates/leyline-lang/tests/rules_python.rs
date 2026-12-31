@@ -1,10 +1,11 @@
 //! Python's normalisation rules: formatting differences hash the same, real changes
 //! do not. Each row is a definition name and two sources that both define it.
 
-use sorcerer_leyline_lang::{Idents, Language, analyze, normalized_text};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Idents, Ready, analyze, normalized_text};
 
-fn py() -> &'static Language {
-    sorcerer_leyline_lang::by_name("python").unwrap()
+fn py() -> &'static Ready {
+    testing::ready("python")
 }
 
 /// The `shape` of definition `name` in `src`, and its normalised text.

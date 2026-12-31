@@ -29,10 +29,12 @@ const TOTAL: &str = "def total(items):\n    result = 0\n    for item in items:\n
                      result += item.price * item.count\n    return result\n";
 
 /// The language as it was before its tags query was edited: a function was a `routine`.
-fn old_language() -> Language {
+fn old_language() -> &'static Language {
     let tags = TAGS.replace("@definition.function", "@definition.routine");
     assert_ne!(tags, TAGS);
-    sorcerer_leyline_lang::for_test(NAME, NAME, CONFIG, &tags)
+    let grammar = sorcerer_leyline_lang::adapters::testing::ready(NAME);
+    let old = sorcerer_leyline_lang::for_test(NAME, grammar, CONFIG, &tags);
+    Box::leak(Box::new(old)).language()
 }
 
 /// A history of three commits, and every blob in it as (blob id, contents): `total` is
@@ -130,7 +132,7 @@ fn a_store_built_under_other_language_data_answers_as_a_fresh_one() {
     for (n, args) in commands.iter().enumerate() {
         let fresh = run_in(&dir.path().join(format!("fresh{n}.db")), &r, args, 0);
         let stale = dir.path().join(format!("stale{n}.db"));
-        assert_eq!(store_built_under(&old, &stale, &r, &blobs), 3);
+        assert_eq!(store_built_under(old, &stale, &r, &blobs), 3);
         let answer = run_in(&stale, &r, args, 0);
         assert_eq!(answer.stdout, fresh.stdout, "{args:?}");
         assert_eq!(answer.stderr, fresh.stderr, "{args:?}");
@@ -178,7 +180,7 @@ fn a_store_built_under_the_same_language_data_is_kept() {
 /// copy with one number changed is no copy at the values level.
 #[test]
 fn dupes_runs_for_a_language_with_no_likeness_or_tests_data() {
-    let old: &'static Language = Box::leak(Box::new(old_language()));
+    let old = old_language();
     assert!(old.test_paths().is_empty());
     let (r, _, blobs) = history();
     r.write("tests/test_c.py", TOTAL);

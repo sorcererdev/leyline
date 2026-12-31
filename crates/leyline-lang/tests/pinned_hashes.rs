@@ -6,6 +6,7 @@
 //! This test ties the two: any change that moves a hash of these files fails here, and
 //! the fix is to bump the version (so old stores are rebuilt) and update the list.
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::analyze;
 
 type Pinned = (
@@ -928,9 +929,10 @@ const MARKDOWN_PINNED: &[Pinned] = &[
 ];
 
 fn check(language: &str, version: u32, source: &str, pinned: &[Pinned]) {
-    let lang = sorcerer_leyline_lang::by_name(language).unwrap();
+    let lang = testing::ready(language);
     assert_eq!(
-        lang.config.normalization_version, version,
+        lang.language().config.normalization_version,
+        version,
         "this list was written for normalization_version {version} of {language}"
     );
     let defs = analyze(lang, source.as_bytes()).defs;

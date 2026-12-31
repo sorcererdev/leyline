@@ -5,24 +5,25 @@
 //! `backend/fixtures/orders.json` and `docs/refunds.md`, byte for byte (the last has no
 //! newline at its end).
 
-use sorcerer_leyline_lang::{FileDefs, Language, analyze, own_name};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{FileDefs, Ready, analyze, own_name};
 
 const TOML: &str = include_str!("fixtures/data/default.toml");
 const JSON: &str = include_str!("fixtures/data/orders.json");
 const MARKDOWN: &str = include_str!("fixtures/data/refunds.md");
 
-fn lang(name: &str) -> &'static Language {
-    sorcerer_leyline_lang::by_name(name).unwrap_or_else(|| panic!("no language {name}"))
+fn lang(name: &str) -> &'static Ready {
+    testing::ready(name)
 }
 
 /// The file's definitions, checked: the module first and nothing partial.
-fn parts(lang: &Language, src: &str) -> FileDefs {
+fn parts(lang: &Ready, src: &str) -> FileDefs {
     let f = analyze(lang, src.as_bytes());
     assert_eq!(f.defs[0].kind, "module");
     assert!(
         f.defs.iter().all(|d| !d.partial),
         "{}: a parse error in {src:?}",
-        lang.name
+        lang.language().name
     );
     f
 }
@@ -159,7 +160,7 @@ fn markdown_text_before_the_first_heading_is_the_modules() {
 }
 
 /// An edit inside one part changes that part's hash and no other part's.
-fn only_changed(lang: &Language, before: &str, after: &str) -> Vec<String> {
+fn only_changed(lang: &Ready, before: &str, after: &str) -> Vec<String> {
     let (a, b) = (parts(lang, before), parts(lang, after));
     assert_eq!(rows(&a).len(), rows(&b).len());
     a.defs

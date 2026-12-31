@@ -16,7 +16,7 @@ use crate::domain::attach::Attachables;
 use crate::domain::config::LanguageConfig;
 use crate::domain::hash::{Flavor, Hash, hasher};
 use crate::domain::parsed::{ParsedFile, parse_file};
-use crate::domain::registry::Language;
+use crate::domain::ready::Ready;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Definition {
@@ -52,7 +52,7 @@ pub struct FileDefs {
 }
 
 /// The definitions of `source`.
-pub fn analyze(lang: &Language, source: &[u8]) -> FileDefs {
+pub fn analyze(lang: &Ready, source: &[u8]) -> FileDefs {
     match analyze_within(lang, source, Budget::unlimited()) {
         Ok(defs) => defs,
         Err(OverBudget) => unreachable!("an unlimited budget is never exceeded"),
@@ -62,18 +62,14 @@ pub fn analyze(lang: &Language, source: &[u8]) -> FileDefs {
 /// As `analyze`, but gives up once the budget is exceeded. The parse and the tags
 /// query are interrupted from tree-sitter's progress callbacks, and the engine's own
 /// passes look at the clock every few thousand nodes; nothing partial is returned.
-pub fn analyze_within(
-    lang: &Language,
-    source: &[u8],
-    budget: Budget,
-) -> Result<FileDefs, OverBudget> {
+pub fn analyze_within(lang: &Ready, source: &[u8], budget: Budget) -> Result<FileDefs, OverBudget> {
     parse_file(lang, source, budget).map(ParsedFile::into_defs)
 }
 
 /// Fills in every `tree`. A child's index is always greater than its parent's, so going
 /// through `defs` in reverse has every child done before its parent, with no recursion.
-pub(crate) fn fill_trees(lang: &Language, defs: &mut FileDefs) {
-    let config = &lang.config;
+pub(crate) fn fill_trees(lang: &Ready, defs: &mut FileDefs) {
+    let config = &lang.language().config;
     let mut hashers: Vec<blake3::Hasher> = defs
         .defs
         .iter()
@@ -123,11 +119,11 @@ pub(crate) struct Extraction<'t> {
 
 /// The tree of `source`. tree-sitter calls the progress callback every hundred or so
 /// parser operations, and a callback that breaks cancels the parse.
-pub(crate) fn parse(lang: &Language, source: &[u8], budget: Budget) -> Result<Tree, OverBudget> {
+pub(crate) fn parse(lang: &Ready, source: &[u8], budget: Budget) -> Result<Tree, OverBudget> {
     let mut parser = Parser::new();
     parser
         .set_language(lang.grammar())
-        .unwrap_or_else(|e| panic!("{}: grammar does not load: {e}", lang.name));
+        .unwrap_or_else(|e| panic!("{}: grammar does not load: {e}", lang.language().name));
     let mut input = |at: usize, _| source.get(at..).unwrap_or_default();
     let mut progress = |_: &ParseState| budget.exceeded();
     let options = ParseOptions::new().progress_callback(&mut progress);
@@ -152,12 +148,12 @@ struct Candidate<'t> {
 }
 
 pub(crate) fn extract<'t>(
-    lang: &Language,
+    lang: &Ready,
     source: &[u8],
     tree: &'t Tree,
     meter: &Meter,
 ) -> Result<Extraction<'t>, OverBudget> {
-    let config = &lang.config;
+    let config = &lang.language().config;
     let root = tree.root_node();
     let ancestry = Ancestry::new(config, root, meter)?;
     let candidates = candidates(lang, source, tree, &ancestry, meter.budget())?;
@@ -537,13 +533,13 @@ impl<'t> Ancestry<'t> {
 /// tree-sitter calls the progress callback after a bounded amount of matching work, and
 /// a callback that breaks ends the matches early; that is reported as `OverBudget`.
 fn candidates<'t>(
-    lang: &Language,
+    lang: &Ready,
     source: &[u8],
     tree: &'t Tree,
     ancestry: &Ancestry<'t>,
     budget: Budget,
 ) -> Result<Vec<Candidate<'t>>, OverBudget> {
-    let config = &lang.config;
+    let config = &lang.language().config;
     let query = lang.tags();
     let capture_names = query.capture_names();
     let halted = Cell::new(false);
@@ -999,8 +995,10 @@ fn to_u32(n: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::analyze;
+    use crate::adapters::testing;
     use crate::domain::normalize::{Idents, normalized_text};
-    use crate::domain::registry::{Language, TEST_GRAMMAR, for_test};
+    use crate::domain::ready::Ready;
+    use crate::domain::registry::{TEST_GRAMMAR, for_test};
 
     const TAGS: &str = r#"
 (class_definition name: (identifier) @name) @definition.class
@@ -1008,7 +1006,7 @@ mod tests {
 "#;
 
     /// A language on the test grammar with the given generic fields and tags query.
-    fn lang(containers: &str, merge_adjacent: &str, name_trim: &str, tags: &str) -> Language {
+    fn lang(containers: &str, merge_adjacent: &str, name_trim: &str, tags: &str) -> Ready {
         let config = format!(
             r#"name = "synthetic"
 files = []
@@ -1024,10 +1022,10 @@ keep_name = []
 name_trim = "{name_trim}"
 "#
         );
-        for_test("synthetic", TEST_GRAMMAR, &config, tags)
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), &config, tags)
     }
 
-    fn names(lang: &Language, src: &str) -> Vec<String> {
+    fn names(lang: &Ready, src: &str) -> Vec<String> {
         analyze(lang, src.as_bytes())
             .defs
             .into_iter()
@@ -1089,7 +1087,7 @@ name_trim = "{name_trim}"
     /// A language on the test grammar where a comment `#@ NAME` attaches to the
     /// definition `NAME`. Comments are not comments here, so that the text of one that
     /// stays in the module is part of the module's text.
-    fn attaching(attach: &str) -> Language {
+    fn attaching(attach: &str) -> Ready {
         let config = format!(
             r#"name = "synthetic"
 files = []
@@ -1105,14 +1103,14 @@ keep_name = []
 {attach}
 "#
         );
-        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), &config, TAGS)
     }
 
     const ATTACH: &str = r#"[[attach]]
 node = "comment"
 name = '^#@ (\w+)'"#;
 
-    fn lines(lang: &Language, src: &str) -> Vec<(String, u32, u32)> {
+    fn lines(lang: &Ready, src: &str) -> Vec<(String, u32, u32)> {
         analyze(lang, src.as_bytes())
             .defs
             .into_iter()
@@ -1124,7 +1122,7 @@ name = '^#@ (\w+)'"#;
         v.iter().map(|&(n, a, b)| (n.to_string(), a, b)).collect()
     }
 
-    fn text(lang: &Language, src: &str, index: usize) -> String {
+    fn text(lang: &Ready, src: &str, index: usize) -> String {
         normalized_text(lang, src.as_bytes(), index, Idents::Keep).unwrap()
     }
 
@@ -1262,7 +1260,7 @@ name = '^#@ (\w+)'"#;
         let config_keep = "[[attach]]\nnode = \"comment\"\nname = '^#@ (\\w+)'";
         let k = for_test(
             "synthetic",
-            TEST_GRAMMAR,
+            testing::ready(TEST_GRAMMAR),
             &format!(
                 "name = \"synthetic\"\nfiles = []\nignore = []\nnormalization_version = 1\n\
                  identifiers = [\"identifier\"]\ncomments = []\ncontainers = [\"class\"]\n\
@@ -1318,7 +1316,7 @@ name = '^#@ (\w+)'"#;
     }
 
     /// A language on the test grammar where a `comment` above a definition leads it.
-    fn leading() -> Language {
+    fn leading() -> Ready {
         let config = r#"name = "synthetic"
 files = []
 ignore = []
@@ -1332,7 +1330,7 @@ merge_adjacent = []
 keep_name = []
 lead_comments = ["comment"]
 "#;
-        for_test("synthetic", TEST_GRAMMAR, config, TAGS)
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), config, TAGS)
     }
 
     #[test]
@@ -1388,7 +1386,7 @@ def f(): pass
                       identifiers = [\"identifier\"]\ncomments = [\"comment\"]\ncontainers = []\n\
                       transparent = [\"module\"]\nwiden_to = []\nmerge_adjacent = []\n\
                       keep_name = []\nlead_comments = [\"block\"]\n";
-        for_test("synthetic", TEST_GRAMMAR, config, TAGS);
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), config, TAGS);
     }
 
     #[test]

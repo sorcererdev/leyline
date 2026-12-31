@@ -88,7 +88,7 @@ use crate::domain::extract::FileDefs;
 use crate::domain::hash::{Flavor, Hash, hasher};
 use crate::domain::names::Written;
 use crate::domain::parsed::{DefIds, Likeness, parse_file};
-use crate::domain::registry::Language;
+use crate::domain::ready::Ready;
 use crate::domain::renames::Renamer;
 use crate::domain::rules::{Decision, Rules};
 use crate::domain::similarity::run_hashes;
@@ -113,7 +113,7 @@ pub enum LikenessText {
 
 /// The text of definition `index`, or None if out of range. For tests and for reading.
 pub fn likeness_text(
-    lang: &Language,
+    lang: &Ready,
     source: &[u8],
     index: usize,
     which: LikenessText,
@@ -129,7 +129,7 @@ pub fn likeness_text(
 
 /// The text that is hashed for definition `index` of this file, or None if out of range.
 pub fn normalized_text(
-    lang: &Language,
+    lang: &Ready,
     source: &[u8],
     index: usize,
     idents: Idents,
@@ -566,7 +566,7 @@ struct Frame<'t> {
 /// A file's definitions, as a walker needs them.
 #[derive(Clone, Copy)]
 pub(crate) struct File<'a> {
-    pub lang: &'a Language,
+    pub lang: &'a Ready,
     pub source: &'a [u8],
     pub defs: &'a FileDefs,
     /// The node ids of each definition, index for index with `defs.defs`.
@@ -576,7 +576,7 @@ pub(crate) struct File<'a> {
 /// The walk over one definition's nodes. Each walk it makes is metered against the
 /// file's budget; once that is exceeded, every walk stops and no result is given.
 pub(crate) struct Walker<'a, 't: 'a> {
-    lang: &'a Language,
+    lang: &'a Ready,
     rules: Rules<'a>,
     source: &'a [u8],
     /// The definition's nodes.
@@ -626,7 +626,7 @@ impl<'a, 't> Walker<'a, 't> {
         } = file;
         let kind = &defs.defs.get(index)?.kind;
         let def = ids.get(index)?;
-        let (own_names, own_spans) = if lang.config.keep_name.contains(kind) {
+        let (own_names, own_spans) = if lang.language().config.keep_name.contains(kind) {
             (BTreeSet::new(), BTreeMap::new())
         } else {
             (def.names.iter().copied().collect(), def.attached.clone())
@@ -650,7 +650,7 @@ impl<'a, 't> Walker<'a, 't> {
             .collect();
         Some(Walker {
             lang,
-            rules: Rules::new(&lang.config),
+            rules: Rules::new(&lang.language().config),
             source,
             tops,
             renamer,
@@ -685,7 +685,7 @@ impl<'a, 't> Walker<'a, 't> {
         mut parent: Option<Node<'t>>,
         keep: &[usize],
     ) -> (Node<'t>, Option<Node<'t>>, Step<'a>) {
-        let config = &self.lang.config;
+        let config = &self.lang.language().config;
         let step = loop {
             if let Some(&h) = self.holes.get(&node.id()) {
                 break Step::Hole(h);
@@ -735,7 +735,12 @@ impl<'a, 't> Walker<'a, 't> {
     }
 
     fn is_verbatim(&self, node: Node) -> bool {
-        self.lang.config.verbatim.iter().any(|k| k == node.kind())
+        self.lang
+            .language()
+            .config
+            .verbatim
+            .iter()
+            .any(|k| k == node.kind())
     }
 
     /// Writes the normalised form to `sink`.
@@ -797,7 +802,7 @@ impl<'a, 't> Walker<'a, 't> {
 
     /// The `shape` and `skeleton` hashes, and the number of items in the `shape` text.
     pub(crate) fn hashes(&self) -> Result<(Hash, Hash, u32), OverBudget> {
-        let config = &self.lang.config;
+        let config = &self.lang.language().config;
         let mut shape = Counter {
             inner: hasher(&config.name, config.normalization_version, Flavor::Shape),
             items: 0,
@@ -816,7 +821,7 @@ impl<'a, 't> Walker<'a, 't> {
 
     /// The `shape` hash, under the walker's renames.
     pub(crate) fn shape(&self) -> Result<Hash, OverBudget> {
-        let config = &self.lang.config;
+        let config = &self.lang.language().config;
         let mut shape = hasher(&config.name, config.normalization_version, Flavor::Shape);
         self.walk(Idents::Keep, &mut shape);
         self.spent().map(|()| shape.finalize().into())
@@ -826,7 +831,7 @@ impl<'a, 't> Walker<'a, 't> {
     /// `without` (definition indexes) left out, and so every node left with no content.
     /// With `without` empty it is [`Walker::shape`].
     pub(crate) fn shape_without(&self, without: &BTreeSet<u32>) -> Result<Hash, OverBudget> {
-        let config = &self.lang.config;
+        let config = &self.lang.language().config;
         let mut sink = LeaveOut::new(hasher(
             &config.name,
             config.normalization_version,
@@ -869,7 +874,7 @@ impl<'a, 't> Walker<'a, 't> {
         write: Write,
         trailer: &[String],
     ) -> Result<Hash, OverBudget> {
-        let config = &self.lang.config;
+        let config = &self.lang.language().config;
         let mut h = hasher(&config.name, config.normalization_version, Flavor::Meaning);
         h.update(version.to_string().as_bytes());
         h.update(&[0]);
@@ -923,7 +928,7 @@ impl<'a, 't> Walker<'a, 't> {
 
     /// The frame's hash and counts, and the runs of `run` items of the blank text.
     pub(crate) fn likeness(&self, run: usize) -> Result<Likeness, OverBudget> {
-        let config = &self.lang.config;
+        let config = &self.lang.language().config;
         let mut frame = Tally {
             inner: hasher(&config.name, config.normalization_version, Flavor::Frame),
             identifiers: 0,
@@ -1277,7 +1282,7 @@ impl<'a, 't> Walker<'a, 't> {
     /// leaves.
     fn renamed_module(&self, node: Node<'t>, idents: Idents) -> Option<QualifiedName<'a>> {
         let renamer = self.renamer.as_ref()?;
-        let config = &self.lang.config;
+        let config = &self.lang.language().config;
         if idents != Idents::Keep
             || node.child_count() == 0
             || !config.qualified.iter().any(|k| k == node.kind())
@@ -1526,8 +1531,10 @@ fn escape_into(out: &mut String, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::{Idents, normalized_text};
+    use crate::adapters::testing;
     use crate::domain::extract::analyze;
-    use crate::domain::registry::{Language, TEST_GRAMMAR, by_name, for_test};
+    use crate::domain::ready::Ready;
+    use crate::domain::registry::{TEST_GRAMMAR, for_test};
 
     const TAGS: &str = r#"
 (class_definition name: (identifier) @name) @definition.class
@@ -1535,7 +1542,7 @@ mod tests {
 "#;
 
     /// A language on the test grammar with the given `keep_name` and `merge_adjacent`.
-    fn lang(keep_name: &str, merge_adjacent: &str) -> Language {
+    fn lang(keep_name: &str, merge_adjacent: &str) -> Ready {
         let config = format!(
             r#"name = "synthetic"
 files = []
@@ -1550,11 +1557,11 @@ merge_adjacent = {merge_adjacent}
 keep_name = {keep_name}
 "#
         );
-        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), &config, TAGS)
     }
 
     /// A language on the test grammar with no rules but these.
-    fn with_rules(rules: &str) -> Language {
+    fn with_rules(rules: &str) -> Ready {
         let config = format!(
             r#"name = "synthetic"
 files = []
@@ -1569,7 +1576,7 @@ merge_adjacent = []
 keep_name = []
 {rules}"#
         );
-        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), &config, TAGS)
     }
 
     /// The module's text under `rules`.
@@ -1577,7 +1584,7 @@ keep_name = []
         text(&with_rules(rules), src, 0, Idents::Keep)
     }
 
-    fn text(lang: &Language, src: &str, index: usize, idents: Idents) -> String {
+    fn text(lang: &Ready, src: &str, index: usize, idents: Idents) -> String {
         normalized_text(lang, src.as_bytes(), index, idents).unwrap()
     }
 
@@ -1630,7 +1637,7 @@ widen_to = []
 merge_adjacent = []
 keep_name = []
 "#;
-        let l = for_test("synthetic", TEST_GRAMMAR, config, TAGS);
+        let l = for_test("synthetic", testing::ready(TEST_GRAMMAR), config, TAGS);
         assert_eq!(
             text(&l, "a.b + c\n", 0, Idents::Keep),
             r#"(module (expression_statement (binary_operator (attribute (identifier ="a") "." (identifier ="b")) "+" (identifier ="c"))))"#
@@ -1652,8 +1659,8 @@ keep_name = []
         assert_eq!(normalized_text(&l, b"X = 1\n", 1, Idents::Keep), None);
     }
 
-    fn py() -> &'static Language {
-        by_name(TEST_GRAMMAR).unwrap()
+    fn py() -> &'static Ready {
+        testing::ready(TEST_GRAMMAR)
     }
 
     fn shape(src: &str) -> crate::domain::hash::Hash {
@@ -2083,7 +2090,7 @@ parent = "argument_list"
     }
 
     /// A language on the test grammar whose dotted names are qualified, with these rules.
-    fn qualified(rules: &str) -> Language {
+    fn qualified(rules: &str) -> Ready {
         with_rules(&format!(
             "qualified = [\"dotted_name\"]\nmodule_path = {{ separator = \".\" }}\n{rules}"
         ))
@@ -2091,7 +2098,7 @@ parent = "argument_list"
 
     /// The module's `shape` under renames of modules and names.
     fn module_shape_under(
-        l: &Language,
+        l: &Ready,
         src: &str,
         modules: &[(&str, &str)],
         names: &[(&str, &str)],
@@ -2117,7 +2124,7 @@ parent = "argument_list"
 
     #[test]
     fn a_module_rename_is_declined_when_a_rule_touches_the_separator() {
-        let module_shape = |l: &Language, src: &str| analyze(l, src.as_bytes()).defs[0].shape;
+        let module_shape = |l: &Ready, src: &str| analyze(l, src.as_bytes()).defs[0].shape;
         let src = "import a.b\n";
         // With no rule on the separator, the rename is applied.
         let plain = qualified("");

@@ -5,10 +5,11 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use sorcerer_leyline_lang::{Hash, Idents, Language, analyze, normalized_text};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Hash, Idents, Ready, analyze, normalized_text};
 
-fn hs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("haskell").unwrap()
+fn hs() -> &'static Ready {
+    testing::ready("haskell")
 }
 
 /// The `ormolu` configurations each corpus file is formatted under. Ormolu has no

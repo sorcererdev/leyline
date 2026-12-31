@@ -1,9 +1,10 @@
 //! Rust: comments directly above a definition are in its span, and in no hash.
 
-use sorcerer_leyline_lang::{Definition, Language, analyze};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Definition, Ready, analyze};
 
-fn rs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("rust").unwrap()
+fn rs() -> &'static Ready {
+    testing::ready("rust")
 }
 
 /// The definition named `name` in `src`.

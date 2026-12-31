@@ -1,11 +1,12 @@
 //! A query asked of many files is compiled once for the language: alone in its test
 //! binary, so that no other test compiles a query while this one counts.
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{Budget, parse_file};
 
 #[test]
 fn a_query_asked_of_many_files_is_compiled_once() {
-    let lang = sorcerer_leyline_lang::by_name("python").unwrap();
+    let lang = testing::ready("python");
     let query = "(identifier) @name (string) @text";
     let before = lang.queries_compiled();
     let sources: Vec<String> = (0..50)

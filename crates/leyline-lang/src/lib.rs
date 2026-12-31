@@ -1,9 +1,13 @@
-//! Language registry: per-language data files, grammars and tag queries;
-//! and the addressable definitions of a source file.
+//! Language registry: per-language data files; the port through which a language is
+//! had ready to parse, with its grammar and tag queries; and the addressable definitions
+//! of a source file.
 
+pub mod adapters;
 pub mod budget;
 pub mod domain;
+pub mod ports;
 
+pub use adapters::compiled_in::CompiledIn;
 pub use budget::{Budget, OverBudget};
 pub use domain::address::{address, parse_address};
 pub use domain::config::{
@@ -21,6 +25,8 @@ pub use domain::parsed::{
     node_finding_steps_on_this_thread, parse_file,
 };
 pub use domain::parts::{FileParts, NotNested, Part, TextId, one_part, parts, whole};
+pub use domain::ready::Ready;
 pub use domain::registry::{Language, all, by_name, for_path, for_test};
 pub use domain::renames::{Renames, module_names};
 pub use domain::similarity::{SHINGLE, similarity};
+pub use ports::grammars::{Grammars, NoGrammar};

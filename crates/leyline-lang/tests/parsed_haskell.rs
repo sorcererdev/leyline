@@ -1,9 +1,10 @@
 //! One parse of a Haskell file: module renames and module names.
 
-use sorcerer_leyline_lang::{Budget, Hash, Language, Renames, module_names, parse_file};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Budget, Hash, Ready, Renames, module_names, parse_file};
 
-fn hs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("haskell").unwrap()
+fn hs() -> &'static Ready {
+    testing::ready("haskell")
 }
 
 /// The shapes of every definition, by name.
@@ -59,7 +60,7 @@ fn a_haskell_module_rename_rewrites_imports_and_qualified_uses() {
 #[test]
 fn haskell_module_names() {
     assert_eq!(
-        module_names(hs(), "src/Olifant/Server/Draft.hs"),
+        module_names(hs().language(), "src/Olifant/Server/Draft.hs"),
         [
             "src.Olifant.Server.Draft",
             "Olifant.Server.Draft",

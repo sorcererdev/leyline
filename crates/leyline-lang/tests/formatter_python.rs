@@ -5,10 +5,11 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use sorcerer_leyline_lang::{Hash, Idents, Language, analyze, normalized_text};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Hash, Idents, Ready, analyze, normalized_text};
 
-fn py() -> &'static Language {
-    sorcerer_leyline_lang::by_name("python").unwrap()
+fn py() -> &'static Ready {
+    testing::ready("python")
 }
 
 /// The `ruff format` configurations each corpus file is formatted under.

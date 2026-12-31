@@ -16,13 +16,13 @@ use crate::domain::extract::{DefNodes, FileDefs, extract, fill_trees, parse};
 use crate::domain::hash::Hash;
 use crate::domain::names::{Leaves, Name, Written, names};
 use crate::domain::normalize::{File, Idents, LikenessText, Walker};
-use crate::domain::registry::Language;
+use crate::domain::ready::Ready;
 use crate::domain::renames::{Renamer, Renames};
 use crate::domain::similarity::shingle_hashes;
 
 /// A file's tree and definitions, with their hashes.
 pub struct ParsedFile<'s> {
-    lang: &'s Language,
+    lang: &'s Ready,
     source: &'s [u8],
     tree: Tree,
     defs: FileDefs,
@@ -140,7 +140,7 @@ impl DefIds {
 /// Parses `source` and finds and hashes its definitions, giving up once the budget is
 /// exceeded; see [`analyze_within`](crate::analyze_within).
 pub fn parse_file<'s>(
-    lang: &'s Language,
+    lang: &'s Ready,
     source: &'s [u8],
     budget: Budget,
 ) -> Result<ParsedFile<'s>, OverBudget> {
@@ -330,6 +330,7 @@ impl<'s> ParsedFile<'s> {
         // Under `keep_name` the walk writes the own name as an identifier.
         let own: BTreeSet<usize> = if self
             .lang
+            .language()
             .config
             .keep_name
             .contains(&self.defs.defs[index].kind)
@@ -338,7 +339,7 @@ impl<'s> ParsedFile<'s> {
         } else {
             ids.names.iter().copied().collect()
         };
-        let identifiers = &self.lang.config.identifiers;
+        let identifiers = &self.lang.language().config.identifiers;
         self.walk(index, &Renames::default(), |walker, meter| {
             let written = walker.written_leaves()?;
             let leaves = Leaves {
@@ -369,7 +370,11 @@ impl<'s> ParsedFile<'s> {
         while let Some(node) = stack.pop() {
             meter.tick()?;
             if kinds.iter().any(|k| k == node.kind()) {
-                groups.push(alias_leaves(node, &self.lang.config.identifiers, &meter)?);
+                groups.push(alias_leaves(
+                    node,
+                    &self.lang.language().config.identifiers,
+                    &meter,
+                )?);
                 continue;
             }
             let children: Vec<Node> = node.children(&mut cursor).collect();
@@ -381,7 +386,7 @@ impl<'s> ParsedFile<'s> {
     /// The byte range of the text of each node that `query` captures as `capture`, in
     /// source order. `query` is a tree-sitter query of the file's grammar: one that does
     /// not compile for it is a bug of whoever wrote it, and a panic, never an empty
-    /// answer ([`Language::check_query`] tells beforehand).
+    /// answer ([`Ready::check_query`] tells beforehand).
     pub fn captured(&self, query: &str, capture: &str) -> Result<Vec<Range<usize>>, OverBudget> {
         let mut found = self.captures(query, &[capture])?;
         Ok(found.remove(0))
@@ -389,7 +394,7 @@ impl<'s> ParsedFile<'s> {
 
     /// For each of `captures`, in that order, what [`ParsedFile::captured`] gives for it,
     /// from one run of `query` over the file. The query is compiled once for the
-    /// language, not once per file or per call ([`Language::query`]).
+    /// language, not once per file or per call ([`Ready::query`]).
     pub fn captures(
         &self,
         query: &str,
@@ -456,7 +461,7 @@ impl<'s> ParsedFile<'s> {
         if shape.binds.is_empty() {
             return Ok(statements);
         }
-        let identifiers = &self.lang.config.identifiers;
+        let identifiers = &self.lang.language().config.identifiers;
         let root = self.tree.root_node();
         let mut cursor = root.walk();
         let mut stack = vec![root];
@@ -505,7 +510,7 @@ impl<'s> ParsedFile<'s> {
         alias: &[String],
         meter: &Meter,
     ) -> Result<Imported, OverBudget> {
-        let mut path = alias_leaves(node, &self.lang.config.identifiers, meter)?;
+        let mut path = alias_leaves(node, &self.lang.language().config.identifiers, meter)?;
         let alias = if alias.iter().any(|k| k == node.kind()) {
             path.pop()
         } else {
@@ -645,7 +650,7 @@ impl<'s> ParsedFile<'s> {
             };
             tops.push(node);
         }
-        let renamer = Renamer::new(renames, &self.lang.config);
+        let renamer = Renamer::new(renames, &self.lang.language().config);
         let file = File {
             lang: self.lang,
             source: self.source,
@@ -782,15 +787,16 @@ fn find<'t>(root: Node<'t>, at: &NodeAt, meter: &Meter) -> Result<Option<Node<'t
 #[cfg(test)]
 mod tests {
     use super::parse_file;
+    use crate::adapters::testing;
     use crate::budget::{Budget, OverBudget};
     use crate::domain::names::Written;
     use crate::domain::normalize::{Idents, LikenessText};
-    use crate::domain::registry::{TEST_GRAMMAR, by_name};
+    use crate::domain::registry::TEST_GRAMMAR;
     use crate::domain::renames::Renames;
 
     #[test]
     fn a_large_definition_under_a_tiny_budget_is_over_budget() {
-        let lang = by_name(TEST_GRAMMAR).unwrap();
+        let lang = testing::ready(TEST_GRAMMAR);
         let mut src = String::from("def f():\n");
         for _ in 0..30_000 {
             src.push_str("    x = a + b * c - d\n");

@@ -239,7 +239,9 @@ pub struct TestsConfig {
 
 #[cfg(test)]
 mod tests {
-    use crate::domain::registry::{Language, TEST_GRAMMAR, for_test};
+    use crate::adapters::testing;
+    use crate::domain::ready::Ready;
+    use crate::domain::registry::{TEST_GRAMMAR, for_test};
 
     const TAGS: &str = r#"
 (class_definition name: (identifier) @name) @definition.class
@@ -247,7 +249,7 @@ mod tests {
 "#;
 
     /// A language on the test grammar with one field of the config replaced.
-    fn with(field: &str, value: &str) -> Language {
+    fn with(field: &str, value: &str) -> Ready {
         let mut fields = vec![
             ("identifiers", r#"["identifier"]"#),
             ("comments", r#"["comment"]"#),
@@ -266,7 +268,7 @@ mod tests {
         for (f, v) in fields {
             config.push_str(&format!("{f} = {v}\n"));
         }
-        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), &config, TAGS)
     }
 
     #[test]
@@ -305,13 +307,13 @@ mod tests {
     }
 
     /// The language of `with`'s defaults plus these lines.
-    fn plus(lines: &str) -> Language {
+    fn plus(lines: &str) -> Ready {
         let config = format!(
             "name = \"synthetic\"\nfiles = []\nignore = []\nnormalization_version = 1\n\
              identifiers = [\"identifier\"]\ncomments = []\ncontainers = []\n\
              transparent = []\nwiden_to = []\nmerge_adjacent = []\nkeep_name = []\n{lines}\n"
         );
-        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), &config, TAGS)
     }
 
     #[test]
@@ -369,14 +371,14 @@ mod tests {
     }
 
     /// The language of `with`'s defaults with `join_next` set to `kinds`.
-    fn joining(kinds: &str) -> Language {
+    fn joining(kinds: &str) -> Ready {
         let config = format!(
             "name = \"synthetic\"\nfiles = []\nignore = []\nnormalization_version = 1\n\
              identifiers = [\"identifier\"]\ncomments = [\"comment\"]\n\
              containers = [\"class\"]\ntransparent = [\"module\", \"block\"]\n\
              widen_to = []\nmerge_adjacent = []\nkeep_name = []\njoin_next = {kinds}\n"
         );
-        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+        for_test("synthetic", testing::ready(TEST_GRAMMAR), &config, TAGS)
     }
 
     #[test]

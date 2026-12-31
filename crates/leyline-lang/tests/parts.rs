@@ -1,9 +1,9 @@
 //! A file cut into parts gives back its exact bytes, in every language, and the id of a
 //! part is of its whole bytes however the file was cut.
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{
-    Definition, FileDefs, FileParts, Hash, NotNested, TextId, all, analyze, by_name, one_part,
-    parts, whole,
+    Definition, FileDefs, FileParts, Hash, NotNested, TextId, all, analyze, one_part, parts, whole,
 };
 
 /// A small file for each language, with a comment, an odd layout and, where the language
@@ -48,7 +48,7 @@ const FILES: &[(&str, &str)] = &[
 type Range = (Option<u32>, u32, u32);
 
 fn cut(language: &str, source: &[u8]) -> (FileDefs, FileParts) {
-    let lang = by_name(language).unwrap_or_else(|| panic!("no language {language}"));
+    let lang = testing::ready(language);
     let defs = analyze(lang, source);
     let parts = parts(&defs, source).unwrap();
     (defs, parts)
