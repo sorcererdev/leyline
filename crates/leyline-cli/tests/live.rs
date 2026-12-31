@@ -783,14 +783,22 @@ fn streams_come_and_go() {
     );
 }
 
-/// The store in the working folder: its files, written by the answers and by `city
-/// --json` run on the same store, are dropped. Were they heard, a reading would follow
-/// them, and the stream would say it within the second.
+/// The store in the working folder: its files, written by an answer of the command
+/// itself and by `city --json` run on the same store, are dropped. Were they heard, a
+/// reading would follow them, and the stream would say it within the second.
 ///
 /// The store's directory, `data`, is made by the first answer, after its walk: the
 /// reading that first walks it owes one more ([`Watching::at_rest`]), which may follow
-/// the second answer. The command is at rest before the store is opened and closed
-/// again, so that only that can make the stream say anything.
+/// the second answer. So the command is first at rest; then two things are checked, each
+/// the only thing that can make the stream say anything in the second watched:
+///
+/// - an answer's own writes. A file is edited and the answer it brings, which writes the
+///   store, is watched for a second at once, with nothing run between. After a rest
+///   nothing is owed: no directory is new to the watch, and no reading is running when
+///   the edit lands. Were the answer's own writes heard, the reading they bring would say
+///   `working` within that second.
+/// - another command's writes: `city --json` opens and closes the store, and nothing
+///   follows.
 #[test]
 fn the_engine_s_own_writes_give_no_answer() {
     let h = history();
@@ -801,9 +809,13 @@ fn the_engine_s_own_writes_give_no_answer() {
     h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
     let (n, _) = settled_as_command_at(h.r.path(), &store, &w, n, &[]);
     let n = rested(&w, n);
+    // An answer, and its own writes to the store: nothing follows.
+    h.write("tests/t.py", PY_KEEP);
+    w.settled(n);
+    w.stays(n + 1);
     // The store opened and closed again by another command: nothing follows.
     city_at(h.r.path(), &store, &[]);
-    w.stays(n);
+    w.stays(n + 1);
 }
 
 /// How long the program that saves a file holds it open after writing it, tied to the

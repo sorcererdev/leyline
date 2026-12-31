@@ -36,6 +36,7 @@ fn the_program_is_started_only_with_the_tests_grammars() {
     let refused = [
         ["CARGO_BIN_EXE", "_leyline"].concat(),
         ["cargo", "_bin("].concat(),
+        ["cargo", "_bin!("].concat(),
         ["env", "_clear("].concat(),
     ];
     let mut wrong = Vec::new();

@@ -276,3 +276,63 @@ fn doctor_says_every_grammar_of_the_tests_folder_is_there() {
     }
     assert!(contents(&folder) == before, "the tests' folder changed");
 }
+
+/// `args` run from inside `r` (no `-C`), with the store `store` and `LEYLINE_GRAMMARS`
+/// set to `grammars` as given, relative or not: the output and the code.
+fn run_from_inside(r: &TestRepo, store: &Path, grammars: &str, args: &[&str]) -> (Out, i32) {
+    let home = tempfile::tempdir().unwrap();
+    let out = common::leyline_program()
+        .current_dir(r.path())
+        .env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
+        .env("LEYLINE_HOME", home.path())
+        .env("LEYLINE_GRAMMARS", grammars)
+        .arg("--store")
+        .arg(store)
+        .args(args)
+        .output()
+        .unwrap();
+    let code = out.status.code().expect("the binary exits with a code");
+    let out = Out {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    };
+    (out, code)
+}
+
+/// A relative `LEYLINE_GRAMMARS` would be read from the directory leyline runs in,
+/// normally the repository being read, which could carry a library there: it is refused.
+/// A command that parses stops saying so, though the repository holds the tests' own
+/// Python library at that relative place; `doctor` answers, saying each grammar is not
+/// known and why; nothing is loaded.
+#[test]
+fn a_relative_folder_is_refused_and_a_planted_library_is_not_loaded() {
+    let r = python_repo();
+    let relative = "planted/grammars";
+    let python = common::tests_grammar("python");
+    let planted = r.path().join(relative);
+    std::fs::create_dir_all(&planted).unwrap();
+    std::fs::copy(&python, planted.join(python.file_name().unwrap())).unwrap();
+    r.commit("a library of its own");
+    let before = contents(&planted);
+
+    let why = format!("LEYLINE_GRAMMARS must be an absolute path, and it is \"{relative}\"");
+    let stores = tempfile::tempdir().unwrap();
+    let store = stores.path().join("store.db");
+    let (out, code) = run_from_inside(&r, &store, relative, &["defs", "src/app.py"]);
+    assert_eq!(code, 1, "{}", out.stderr);
+    let said = format!("leyline: the python grammar could not be had: {why}");
+    assert!(out.stderr.lines().any(|l| l == said), "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+
+    let (out, code) = run_from_inside(&r, &store, relative, &["doctor"]);
+    assert_eq!((code, out.stderr.as_str()), (0, ""), "{}", out.stdout);
+    let not_known = format!("  grammar: not known ({why})");
+    let count = sorcerer_leyline_lang::all().len();
+    assert_eq!(
+        grammar_lines(&out.stdout),
+        vec![not_known.as_str(); count],
+        "{}",
+        out.stdout
+    );
+    assert!(contents(&planted) == before, "the planted folder changed");
+}

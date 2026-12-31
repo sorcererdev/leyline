@@ -141,13 +141,17 @@ fn a_grammar_that_cannot_be_had_is_an_error_of_the_use_case() {
         matches!(refused, Err(RecordError::NoGrammar(_))),
         "{refused:?}"
     );
-    assert_eq!(refused.unwrap_err().to_string(), said);
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.to_string(), said);
+    // The present answer of a public contract, pinned: whether it is right is open.
+    assert!(refused.helps_to_try_again());
     // Whole or not at all: nothing of the change is there, and it can be handed in again.
     assert_eq!(record.definition_at("notes.txt", "").unwrap(), None);
     assert_eq!(record.definition_at("a.py", "").unwrap(), None);
     record.record_change(testing::grammars(), &first).unwrap();
     assert!(record.definition_at("a.py", "f").unwrap().is_some());
-    // The last text of `a.py` is parsed to match against: refused, the change is an error.
+    // The new text of `a.py` is parsed, and the last one to match against: the first ask,
+    // the new text's, is refused, and the change is an error.
     let second = change(2, &[("a.py", Some(ONE), Some(TWO))]);
     let refused = record.record_change(&Refusing, &second);
     assert_eq!(refused.unwrap_err().to_string(), said);
