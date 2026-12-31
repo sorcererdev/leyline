@@ -5,6 +5,7 @@
 mod common;
 
 use common::{Folder, VIEW, new_id, open, person};
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_record::{
     Author, Before, Cause, Certainty, Change, HandedIn, KeptStep, Link, Listing, Person, Record,
     RecordError, Recorded, StepId, ViewId,
@@ -210,7 +211,10 @@ fn changes_handed_in_again_write_nothing() {
     let was = steps(&dir);
     for from in (0..day.len()).rev() {
         for change in &day[from..] {
-            let made = folder.record.record_change(change).unwrap();
+            let made = folder
+                .record
+                .record_change(testing::grammars(), change)
+                .unwrap();
             assert_eq!(made, Recorded::default(), "from {from}");
         }
     }
@@ -231,7 +235,7 @@ fn an_id_given_to_two_changes_is_refused() {
     };
     let was = steps(&dir);
     for other in [other_text, other_cause] {
-        let refused = folder.record.record_change(&other);
+        let refused = folder.record.record_change(testing::grammars(), &other);
         assert!(matches!(refused, Err(RecordError::OtherChange(id)) if id == other.id));
         assert_eq!(steps(&dir), was);
     }
@@ -251,7 +255,10 @@ fn a_change_that_the_disk_told_of_first_gets_the_name_of_its_author() {
             same.files[0].before = before;
         }
         let was = open(dir.path()).step_ids().unwrap();
-        let made = folder.record.record_change(&same).unwrap();
+        let made = folder
+            .record
+            .record_change(testing::grammars(), &same)
+            .unwrap();
         assert_eq!(made.nobodys, []);
         assert_eq!(open(dir.path()).step_ids().unwrap(), was);
         made.steps
@@ -291,7 +298,10 @@ fn a_second_teller_does_not_claim_what_was_nobodys_for_a_reason() {
     let mut same = folder.last.clone().unwrap();
     (same.id, same.author, same.cause) = (new_id(), person("Bob"), Cause::Saved);
     same.at_unix_ms += 1;
-    folder.record.record_change(&same).unwrap();
+    folder
+        .record
+        .record_change(testing::grammars(), &same)
+        .unwrap();
     assert_eq!(all_who(&folder, "a.py", "f"), [by("nobody")]);
     let last = all_who(&folder, "a.py", "").split_off(1);
     assert_eq!(last, [by("helper"), by("Bob")]);
@@ -336,9 +346,15 @@ fn who_tells_of_it_after_the_disk_did_not_write_what_was_there() {
                 if !knew {
                     file.before = Before::NotKnown;
                 }
-                folder.record.record_change(&by_disk).unwrap();
+                folder
+                    .record
+                    .record_change(testing::grammars(), &by_disk)
+                    .unwrap();
             }
-            folder.record.record_change(&by_agent).unwrap();
+            folder
+                .record
+                .record_change(testing::grammars(), &by_agent)
+                .unwrap();
             let (path, _) = *change.last().unwrap();
             let who = all_who(&folder, path, "g");
             assert_eq!(who, [by("nobody")], "{path} {knew:?}");
@@ -557,7 +573,7 @@ fn a_path_that_is_not_one_from_the_root_is_refused() {
     let mut twice = folder.last.clone().unwrap();
     twice.files[0].path = "a.py".to_string();
     twice.files.push(twice.files[0].clone());
-    let refused = folder.record.record_change(&twice);
+    let refused = folder.record.record_change(testing::grammars(), &twice);
     assert!(matches!(refused, Err(RecordError::BadPath(_))));
     let record = open(dir.path());
     assert_eq!(record.heads(&VIEW, "a.py").unwrap(), None);

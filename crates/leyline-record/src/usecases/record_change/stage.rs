@@ -5,12 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use rayon::prelude::*;
 use sorcerer_leyline_lang::domain::parsed::ParsedFile;
 use sorcerer_leyline_lang::domain::parts::{TextId, one_part};
+use sorcerer_leyline_lang::domain::ready::Ready;
 use sorcerer_leyline_lang::domain::registry::for_path;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
-use super::cut::{CutText, cut, uncut};
+use super::cut::{CutText, cut, parsed_as, uncut};
 use super::files::{Definition, File, Now};
 use super::links::{From, Linked, NewText, Old, link};
 use super::making::{Copied, Making, Version, Whose};
+use super::readies::Readies;
 use crate::domain::author::Author;
 use crate::domain::change::Change;
 use crate::domain::ids::{AuthorId, StepId};
@@ -65,13 +68,14 @@ struct Sorted<'s> {
 }
 
 /// Takes each of `files` on to what `texts` says of it, one for each.
-pub(super) fn go_on_to<R: Record>(
+pub(super) fn go_on_to<R: Record, G: Grammars + ?Sized>(
     files: &mut [File],
     texts: &[To],
     stage: Stage,
+    readies: &mut Readies<G>,
     making: &mut Making<R>,
 ) -> Result<(), RecordError> {
-    let (sorted, olds) = sort(files, texts);
+    let (sorted, olds) = sort(files, texts, readies)?;
     let ended = ended(files, &sorted);
     let (mut linked, mut gone) = link(files, olds, sorted.cut, &ended);
     // A file whose text was never cut is one definition all the same.
@@ -110,8 +114,12 @@ pub(super) fn go_on_to<R: Record>(
 
 /// The texts that differ from what the files have, each with what it is cut into and, to
 /// match it against, the last text of its file. To parse is most of the work of a small
-/// change, so the two are parsed side by side.
-fn sort<'f, 's>(files: &'f [File], texts: &[To<'s>]) -> (Sorted<'s>, Olds<'f>) {
+/// change, so the two are parsed side by side, once the languages of both are ready.
+fn sort<'f, 's, G: Grammars + ?Sized>(
+    files: &'f [File],
+    texts: &[To<'s>],
+    readies: &mut Readies<G>,
+) -> Result<(Sorted<'s>, Olds<'f>), RecordError> {
     let differ = |(at, to): (usize, &To<'s>)| {
         let text = match *to {
             To::Stays => return None,
@@ -122,10 +130,11 @@ fn sort<'f, 's>(files: &'f [File], texts: &[To<'s>]) -> (Sorted<'s>, Olds<'f>) {
     };
     let differ: Vec<(usize, Option<&'s [u8]>)> =
         texts.iter().enumerate().filter_map(differ).collect();
-    let both = |&(at, text): &(usize, Option<&'s [u8]>)| {
-        let path = &files[at].path;
-        let (new, old) = rayon::join(|| text.map(|text| cut(path, text)), || old_code(&files[at]));
-        (at, text, new.flatten(), old)
+    let differ = ready_each(files, differ, readies)?;
+    let both = |&(at, text, new, old): &Readied<'s>| {
+        let new = || text.zip(new).and_then(|(text, ready)| cut(ready, text));
+        let (new, old) = rayon::join(new, || old.and_then(|ready| old_code(&files[at], ready)));
+        (at, text, new, old)
     };
     let mut sorted = Sorted::default();
     let mut olds = Vec::new();
@@ -149,15 +158,50 @@ fn sort<'f, 's>(files: &'f [File], texts: &[To<'s>]) -> (Sorted<'s>, Olds<'f>) {
     }
     find_the_moved(files, &mut sorted);
     olds.retain(|(at, _)| sorted.gone.contains(at) || sorted.cut.iter().any(|new| new.file == *at));
-    (sorted, olds)
+    Ok((sorted, olds))
 }
 
-/// The last text of a file that was cut, if it can be read and is cut as it was then.
-fn old_code(file: &File) -> Option<ParsedFile<'_>> {
+/// A file whose text differs, with that text, and the languages ready for the new text and
+/// for the last one where each is parsed.
+type Readied<'s> = (
+    usize,
+    Option<&'s [u8]>,
+    Option<&'static Ready>,
+    Option<&'static Ready>,
+);
+
+/// The languages of the texts that [`sort`] parses, and of no other, made ready one after
+/// another before it parses any: a grammar that cannot be had fails the stage.
+fn ready_each<'s, G: Grammars + ?Sized>(
+    files: &[File],
+    differ: Vec<(usize, Option<&'s [u8]>)>,
+    readies: &mut Readies<G>,
+) -> Result<Vec<Readied<'s>>, RecordError> {
+    let mut readied = Vec::with_capacity(differ.len());
+    for (at, text) in differ {
+        let path = &files[at].path;
+        let mut ready = |text: Option<&[u8]>| match text.and_then(|text| parsed_as(path, text)) {
+            Some(language) => readies.ready(language).map(Some),
+            None => Ok(None),
+        };
+        let new = ready(text)?;
+        let old = ready(last_cut(&files[at]))?;
+        readied.push((at, text, new, old));
+    }
+    Ok(readied)
+}
+
+/// The last text of a file that was cut, where it can be read: matched against the new one.
+fn last_cut(file: &File) -> Option<&[u8]> {
     let now = file.now.as_ref()?;
-    let old = file.old.as_ref().filter(|_| !now.definitions.is_empty())?;
-    let (parsed, text) = cut(&file.path, old)?;
-    now.is_cut_as(&text).then_some(parsed)
+    file.old.as_deref().filter(|_| !now.definitions.is_empty())
+}
+
+/// The last text of a file that was cut, parsed in its language made ready, if it is cut as
+/// it was then.
+fn old_code<'f>(file: &'f File, ready: &'static Ready) -> Option<ParsedFile<'f>> {
+    let (parsed, text) = cut(ready, last_cut(file)?)?;
+    file.now.as_ref()?.is_cut_as(&text).then_some(parsed)
 }
 
 /// The matcher follows files with definitions. One kept whole moved if its very text is gone

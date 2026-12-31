@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use common::{VIEW, held, new_id, open, person};
 use sorcerer_leyline_history::{Side, SideFile, match_commit};
-use sorcerer_leyline_lang::{Budget, ParsedFile, by_name, parse_file, parts};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Budget, ParsedFile, parse_file, parts};
 use sorcerer_leyline_record::{Cause, Change, HandedIn, LocalRecord, Record};
 
 const SAVES: usize = 300;
@@ -41,13 +42,15 @@ fn a_save_is_timed() {
         let dir = tempfile::tempdir().unwrap();
         let mut record = LocalRecord::open(&dir.path().join("record.db"), VIEW).unwrap();
         let first = Instant::now();
-        record.record_change(&save(lines, 0)).unwrap();
+        record
+            .record_change(testing::grammars(), &save(lines, 0))
+            .unwrap();
         let first = first.elapsed();
         let mut whole = Vec::new();
         for n in 1..=SAVES {
             let change = save(lines, n);
             let started = Instant::now();
-            let made = record.record_change(&change).unwrap();
+            let made = record.record_change(testing::grammars(), &change).unwrap();
             whole.push(started.elapsed());
             assert_eq!((made.steps.len(), made.nobodys.len()), (3, 0));
         }
@@ -93,7 +96,9 @@ fn a_long_history_is_timed() {
     let text = |n: usize| format!("fn f() -> usize {{\n    {n}\n}}\n");
     for n in 0..STEPS {
         let before = n.checked_sub(1).map(text);
-        record.record_change(&change(before, text(n), n)).unwrap();
+        record
+            .record_change(testing::grammars(), &change(before, text(n), n))
+            .unwrap();
     }
     let f = record.definition_at("src/kinds.rs", "f").unwrap().unwrap();
     for count in [100, 1_000, STEPS] {
@@ -105,17 +110,24 @@ fn a_long_history_is_timed() {
     let last = STEPS - 1;
     timed("another tells of the last change", || {
         let again = change(Some(text(last - 1)), text(last), STEPS);
-        assert_eq!(record.record_change(&again).unwrap().nobodys, []);
+        assert_eq!(
+            record
+                .record_change(testing::grammars(), &again)
+                .unwrap()
+                .nobodys,
+            []
+        );
     });
     let none = change(Some(text(last)), String::new(), STEPS + 1);
-    record.record_change(&none).unwrap();
+    record.record_change(testing::grammars(), &none).unwrap();
     timed("what was deleted from it", || {
         assert_eq!(record.deleted_at("src/kinds.rs").unwrap().len(), 1);
     });
     let mut n = STEPS + 2;
     timed("a change from a text never seen", || {
         n += 1;
-        let made = record.record_change(&change(Some(text(n)), text(2 * n), n));
+        let made =
+            record.record_change(testing::grammars(), &change(Some(text(n)), text(2 * n), n));
         assert!(!made.unwrap().nobodys.is_empty());
     });
 }
@@ -133,10 +145,10 @@ fn a_first_text_that_parses_is_timed() {
         };
         let broken = format!("{}fn (\n", text("+"));
         let first = change(None, broken.clone(), 1);
-        record.record_change(&first).unwrap();
+        record.record_change(testing::grammars(), &first).unwrap();
         let whole = change(Some(broken), text("*"), 2);
         let started = Instant::now();
-        record.record_change(&whole).unwrap();
+        record.record_change(testing::grammars(), &whole).unwrap();
         let took = started.elapsed();
         println!("{functions} functions that parse at last: {took:.2?}");
     }
@@ -158,7 +170,7 @@ fn timed(what: &str, mut work: impl FnMut()) {
 }
 
 fn the_parts_of_a_save(lines: usize) {
-    let rust = by_name("rust").unwrap();
+    let rust = testing::ready("rust");
     let (mut parse, mut cut, mut matched) = (Vec::new(), Vec::new(), Vec::new());
     for n in 0..SAVES / 3 {
         let (old, new) = (file(lines, n), file(lines, n + 1));

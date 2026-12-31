@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use sorcerer_leyline_lang::domain::parts::TextId;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use super::sqlite::SqliteRecord;
 use crate::domain::author::Author;
@@ -35,10 +36,17 @@ impl LocalRecord {
     ///
     /// After any error the same change can be handed in again, just as it was and with the
     /// same id: if it was recorded all the same, that makes nothing. It helps after [`RecordError::InUse`], and
-    /// after one of the disk or the database once its reason is gone. After any other the
-    /// change is refused for good.
-    pub fn record_change(&mut self, change: &Change) -> Result<Recorded, RecordError> {
-        record_change(&mut self.record, &self.view, change)
+    /// after one of the disk, the database or a grammar once its reason is gone. After any
+    /// other the change is refused for good.
+    ///
+    /// The grammar of a language is asked of `grammars` only when a text of it is parsed. One
+    /// that cannot be had is [`RecordError::NoGrammar`].
+    pub fn record_change<G: Grammars + ?Sized>(
+        &mut self,
+        grammars: &G,
+        change: &Change,
+    ) -> Result<Recorded, RecordError> {
+        record_change(&mut self.record, grammars, &self.view, change)
     }
 
     /// The last step of the definition that has this name in the file at this path; an empty

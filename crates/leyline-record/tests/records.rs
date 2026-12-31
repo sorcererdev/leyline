@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use common::{held, new_id, person};
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_platform::testing::{
     allow_writing, cannot_here, folder_named_not_utf8, forbid_writing, mode_of, user_home_vars,
 };
@@ -136,7 +137,7 @@ fn save(record: &mut LocalRecord, text: &str) {
         at_unix_ms: 1_000,
         cause: Cause::Saved,
     };
-    record.record_change(&change).unwrap();
+    record.record_change(testing::grammars(), &change).unwrap();
 }
 
 /// Whether what was saved in one folder is where another stands.

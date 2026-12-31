@@ -6,7 +6,8 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::{Folder, VIEW, new_id, open, person};
-use sorcerer_leyline_lang::{TextId, analyze, for_path};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Grammars, TextId, analyze, for_path};
 use sorcerer_leyline_record::{
     Cause, Change, KeptStep, Link, Listing, Record, Recorded, SqliteRecord, Stored,
 };
@@ -165,13 +166,19 @@ fn hand_in_again(folder: &mut Folder, look: &SqliteRecord, past: &[Change], numb
     let was = look.step_ids().unwrap().len();
     for _ in 0..3 {
         let again = &past[numbers.below(past.len())];
-        let made = folder.record.record_change(again).unwrap();
+        let made = folder
+            .record
+            .record_change(testing::grammars(), again)
+            .unwrap();
         assert_eq!(made, Recorded::default());
     }
     let mut by_another = past.last().unwrap().clone();
     by_another.id = new_id();
     by_another.author = person("Bob");
-    let made = folder.record.record_change(&by_another).unwrap();
+    let made = folder
+        .record
+        .record_change(testing::grammars(), &by_another)
+        .unwrap();
     assert_eq!(made.nobodys, []);
     assert_eq!(look.step_ids().unwrap().len(), was, "{by_another:?}");
 }
@@ -200,7 +207,7 @@ fn is_as_the_file(record: &impl Record, folder: &Folder, path: &str, n: usize) {
         assert_eq!((heads.steps, heads.parsed), (vec![heads.file], true));
         return;
     };
-    let defs = analyze(language, bytes).defs;
+    let defs = analyze(testing::grammars().ready(language).unwrap(), bytes).defs;
     assert_eq!(heads.parsed, !defs[0].partial, "change {n}: {path}");
     if !heads.parsed {
         return;

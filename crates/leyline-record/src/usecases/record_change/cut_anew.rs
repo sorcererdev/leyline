@@ -2,10 +2,12 @@
 //! them, so what the rules make of them is no author's.
 
 use sorcerer_leyline_lang::domain::registry::for_path;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
-use super::cut::{CutText, cut};
+use super::cut::{CutText, cut_as};
 use super::files::{Definition, File, Now};
 use super::making::{Making, Version, Whose};
+use super::readies::Readies;
 use crate::domain::ids::StepId;
 use crate::domain::step::{Cause, Cut, Place};
 use crate::error::RecordError;
@@ -13,8 +15,9 @@ use crate::ports::record::Record;
 
 /// Brings each file whose last text was cut by other rules to the definitions it has under
 /// the present rules. So the matcher is given what the steps stand for, index for index.
-pub(super) fn cut_anew<R: Record>(
+pub(super) fn cut_anew<R: Record, G: Grammars + ?Sized>(
     files: &mut [File],
+    readies: &mut Readies<G>,
     making: &mut Making<R>,
 ) -> Result<(), RecordError> {
     for file in files {
@@ -31,7 +34,8 @@ pub(super) fn cut_anew<R: Record>(
         if now.rules == language.data_fingerprint() {
             continue;
         }
-        let Some((_, text)) = file.old.as_ref().and_then(|old| cut(&file.path, old)) else {
+        let Some(old) = &file.old else { continue };
+        let Some((_, text)) = cut_as(readies, &file.path, old)? else {
             continue;
         };
         file.now = Some(under_these_rules(&file.path, now, &text, making)?);

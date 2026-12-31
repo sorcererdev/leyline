@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use common::{VIEW, held, new_id, open, person};
 use sorcerer_leyline_history::{CommitInfo, Options, Repo, index_history};
+use sorcerer_leyline_lang::Grammars;
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_record::{
     Cause, Certainty, Change, FileHeads, HandedIn, Link, LocalRecord, Record, SqliteRecord, StepId,
     Stored,
@@ -87,7 +89,7 @@ impl History {
         index_history(
             repo,
             &mut store,
-            &sorcerer_leyline_lang::CompiledIn,
+            testing::grammars(),
             &[head],
             &Options::default(),
         )
@@ -113,7 +115,9 @@ impl History {
                 continue;
             };
             let language = sorcerer_leyline_lang::for_path(path).unwrap();
-            let defs = sorcerer_leyline_lang::analyze(language, after).defs;
+            let defs =
+                sorcerer_leyline_lang::analyze(testing::grammars().ready(language).unwrap(), after)
+                    .defs;
             for (lineage, def) in state.lineages.iter().zip(defs) {
                 let address = (path.clone(), def.name);
                 let was = before.get(lineage).cloned();
@@ -159,11 +163,16 @@ impl Replay {
 
     fn goes_on_from(&mut self, change: &Change) -> BTreeMap<Address, From> {
         let started = Instant::now();
-        let made = self.record.record_change(change).unwrap();
+        let made = self
+            .record
+            .record_change(testing::grammars(), change)
+            .unwrap();
         self.times.push(started.elapsed());
         assert_eq!(made.nobodys, [], "the parent's files are what was there");
         assert_eq!(
-            self.record.record_change(&again(change)).unwrap(),
+            self.record
+                .record_change(testing::grammars(), &again(change))
+                .unwrap(),
             Default::default()
         );
 

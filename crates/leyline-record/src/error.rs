@@ -4,6 +4,7 @@
 use std::io::ErrorKind;
 
 use sorcerer_leyline_lang::domain::parts::TextId;
+use sorcerer_leyline_lang::ports::grammars::NoGrammar;
 use sorcerer_leyline_store::error::StoreError;
 
 use crate::domain::ids::{AuthorId, ChangeId, StepId};
@@ -84,17 +85,24 @@ pub enum RecordError {
     /// A written-out record whose lines are right one by one and not together.
     #[error("the lines do not make a record: {0}")]
     Lines(String),
+    /// The grammar of a file's language, which was to be parsed, could not be had. Nothing
+    /// was put.
+    #[error(transparent)]
+    NoGrammar(#[from] NoGrammar),
 }
 
 impl RecordError {
     /// Whether the very same call can be right later: another program was writing, the disk
-    /// or the database failed, or the repository is on a disk that is away. After any other error it is refused for good.
+    /// or the database failed, the repository is on a disk that is away, or a grammar could
+    /// not be had. After any other error it is refused for good.
     pub fn helps_to_try_again(&self) -> bool {
         match self {
             RecordError::InUse
             | RecordError::Io(_)
             | RecordError::Sqlite(_)
-            | RecordError::GitAway(_) => true,
+            | RecordError::GitAway(_)
+            // Where a grammar comes from can fail for a while, as a fetch does.
+            | RecordError::NoGrammar(_) => true,
             // The disk may be full now, and a right is not given by waiting.
             RecordError::NoMark { why, .. } => !matches!(
                 why.kind(),

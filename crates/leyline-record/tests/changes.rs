@@ -6,6 +6,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::{Folder, VIEW, new_id, open, person};
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_record::{
     Author, Before, Cause, Certainty, Change, DefinitionId, FileHeads, HandedIn, KeptStep, Link,
     LocalRecord, Moved, Parent, Parents, Person, Record, RecordError, StepId, ViewId,
@@ -591,7 +592,10 @@ fn a_file_whose_last_text_was_erased_goes_on_by_the_names_in_it() {
         at_unix_ms: 5_000,
         cause: Cause::Saved,
     };
-    folder.record.record_change(&change).unwrap();
+    folder
+        .record
+        .record_change(testing::grammars(), &change)
+        .unwrap();
     let ring = folder.at("shop.py", "Shop.ring");
     assert_eq!(ring.step.parents, went(&was[2]));
     assert_eq!(folder.at("shop.py", "low").step.parents, went(&was[4]));
@@ -615,7 +619,7 @@ fn a_change_that_is_refused_puts_nothing() {
         at_unix_ms: 1,
         cause: Cause::BroughtBack(StepId([3; 32])),
     };
-    let refused = folder.record.record_change(&change);
+    let refused = folder.record.record_change(testing::grammars(), &change);
     assert!(matches!(refused, Err(RecordError::NoStep(_))));
     assert_eq!(folder.at("a.py", "total"), was);
 }
@@ -703,7 +707,7 @@ fn definitions_in_a_text_are_those_that_recording_it_makes() {
         ),
     ] {
         let made = folder.save(path, text);
-        let parts = definitions_in(path, text.as_bytes());
+        let parts = definitions_in(testing::grammars(), path, text.as_bytes()).unwrap();
         assert_eq!(made.steps.len(), parts.len(), "{path}");
         assert_eq!(
             (parts[0].name.as_str(), parts[0].bytes.clone()),

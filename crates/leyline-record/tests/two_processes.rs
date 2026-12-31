@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 
 use common::{VIEW, held, new_id, open, person};
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_record::{
     Cause, Change, HandedIn, Listing, LocalRecord, Record, StepId, Stored, export,
 };
@@ -35,7 +36,7 @@ fn write(dir: &Path, writer: &str, count: usize, mut told: impl FnMut(&[StepId])
             at_unix_ms: n as i64,
             cause: Cause::Saved,
         };
-        let made = record.record_change(&change).unwrap();
+        let made = record.record_change(testing::grammars(), &change).unwrap();
         told(&[made.steps, made.nobodys].concat());
     }
 }

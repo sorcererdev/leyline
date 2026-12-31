@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_record::{
     Author, Before, Cause, Change, ChangeId, HandedIn, KeptStep, LocalRecord, Note, RecordError,
     Recorded, Step, StepId, Stored, ViewId,
@@ -75,7 +76,9 @@ impl Folder {
         };
         self.at_unix_ms += 1_000;
         self.last = Some(change.clone());
-        self.record.record_change(&change).unwrap()
+        self.record
+            .record_change(testing::grammars(), &change)
+            .unwrap()
     }
 
     /// One file's change just as it is handed in, whatever the folder holds.
@@ -97,7 +100,7 @@ impl Folder {
             cause,
         };
         self.at_unix_ms += 1_000;
-        self.record.record_change(&change)
+        self.record.record_change(testing::grammars(), &change)
     }
 
     /// Ann saves these files at once.

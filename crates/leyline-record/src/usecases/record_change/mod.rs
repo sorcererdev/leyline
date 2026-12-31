@@ -6,6 +6,7 @@ mod cut_anew;
 mod files;
 mod links;
 mod making;
+mod readies;
 mod run;
 mod stage;
 

@@ -12,7 +12,8 @@ use std::time::Instant;
 
 use common::{note, person, place};
 use sorcerer_leyline_history::{BlobId, Repo};
-use sorcerer_leyline_lang::{FileParts, TextId, analyze, for_path, one_part, parts};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{FileParts, Grammars, TextId, analyze, for_path, one_part, parts};
 use sorcerer_leyline_record::{
     Cut, HeldText, Note, NotedStep, Parents, Record, SqliteRecord, Step, StepId, Stored, export,
     import,
@@ -91,7 +92,7 @@ fn cut(path: &str, bytes: &[u8]) -> (FileParts, Vec<(String, String)>) {
     let Some(lang) = for_path(path) else {
         return (one_part(bytes), vec![(String::new(), String::new())]);
     };
-    let defs = analyze(lang, bytes);
+    let defs = analyze(testing::grammars().ready(lang).unwrap(), bytes);
     let cut = parts(&defs, bytes).unwrap();
     let names = defs.defs.into_iter().map(|d| (d.name, d.kind)).collect();
     (cut, names)

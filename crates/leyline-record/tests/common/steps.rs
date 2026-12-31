@@ -1,7 +1,8 @@
 //! Records and steps for the tests.
 use std::path::Path;
 
-use sorcerer_leyline_lang::{FileParts, TextId, analyze, by_name, one_part, parts};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{FileParts, TextId, analyze, one_part, parts};
 use sorcerer_leyline_record::{
     Author, Cause, Cut, HeldText, KeptStep, Note, NotedStep, Parent, Parents, Person, Place,
     Record, SqliteRecord, Step,
@@ -20,7 +21,7 @@ pub fn person(name: &str) -> Author {
 
 /// A Python file in parts.
 pub fn cut(source: &[u8]) -> FileParts {
-    parts(&analyze(by_name("python").unwrap(), source), source).unwrap()
+    parts(&analyze(testing::ready("python"), source), source).unwrap()
 }
 
 /// A save by Ann.
