@@ -84,7 +84,14 @@ impl History {
             .collect();
         let mut store = SqliteStore::open(&dir.join("store.db"), &languages).unwrap();
         let head = repo.resolve("HEAD").unwrap();
-        index_history(repo, &mut store, &[head], &Options::default()).unwrap();
+        index_history(
+            repo,
+            &mut store,
+            &sorcerer_leyline_lang::CompiledIn,
+            &[head],
+            &Options::default(),
+        )
+        .unwrap();
         History {
             store,
             at: BTreeMap::new(),

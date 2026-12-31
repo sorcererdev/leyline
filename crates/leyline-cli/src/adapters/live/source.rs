@@ -539,7 +539,7 @@ impl Source for Disk {
         base: &CommitId,
         options: &Options,
     ) -> Result<Folder, sorcerer_leyline_history::Error> {
-        let read = Folder::read(repo, base, options);
+        let read = Folder::read(repo, &sorcerer_leyline_lang::CompiledIn, base, options);
         if let Some(root) = repo.work_dir() {
             match &read {
                 Ok(folder) => self.walked(&root, folder.walked()),

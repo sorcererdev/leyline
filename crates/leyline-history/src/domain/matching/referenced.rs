@@ -335,7 +335,8 @@ fn voted<'e>(
 
 #[cfg(test)]
 mod tests {
-    use sorcerer_leyline_lang::{Budget, for_path, parse_file};
+    use sorcerer_leyline_lang::adapters::testing::grammars;
+    use sorcerer_leyline_lang::{Budget, Grammars, for_path, parse_file};
 
     use super::{Evidence, VOTE};
     use crate::domain::matching::state::{At, State};
@@ -349,7 +350,7 @@ mod tests {
                 .map(|(path, source)| SideFile {
                     path: path.to_string(),
                     parsed: parse_file(
-                        for_path(path).unwrap(),
+                        grammars().ready(for_path(path).unwrap()).unwrap(),
                         source.as_bytes(),
                         Budget::unlimited(),
                     )

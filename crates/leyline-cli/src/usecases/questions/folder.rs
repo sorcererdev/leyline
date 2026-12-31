@@ -49,11 +49,19 @@ where
             repo: view.repo,
             options: view.options,
             notes: view.notes,
+            grammars: view.grammars,
         },
         store,
     };
     index_revs(&mut reading, std::slice::from_ref(folder))?;
-    let diff = semantic_diff(view.repo, reading.store, base, folder, view.options)?;
+    let diff = semantic_diff(
+        view.repo,
+        reading.store,
+        view.grammars,
+        base,
+        folder,
+        view.options,
+    )?;
     worktree_of(view, &*reading.store, folder, &diff)
 }
 

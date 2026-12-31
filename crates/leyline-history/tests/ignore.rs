@@ -1,4 +1,5 @@
 use sorcerer_leyline_history::{Error, IgnoreSet, Options, Repo, defs_at, index_tree};
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_store::{SqliteStore, Store};
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -62,7 +63,7 @@ fn ignored_files_are_skipped_and_counted() {
         ..Options::default()
     };
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c, &options).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &options).unwrap();
     assert_eq!((s.files, s.parsed, s.skipped_ignored), (1, 1, 2));
     let paths: Vec<String> = defs_at(&repo, &store, &c, &options)
         .unwrap()
@@ -90,7 +91,7 @@ fn an_over_budget_file_fails_naming_it() {
         ..Options::default()
     };
     let mut store = open_store(&dir);
-    let err = index_tree(&repo, &mut store, &c, &options).unwrap_err();
+    let err = index_tree(&repo, &mut store, grammars(), &c, &options).unwrap_err();
     assert!(
         matches!(&err, Error::OverBudget { path, .. } if path == "a.py"),
         "{err:?}"
@@ -111,7 +112,7 @@ fn work_finished_before_a_failure_is_kept() {
         file_budget_seconds: 0.03,
         ..Options::default()
     };
-    let err = index_tree(&repo, &mut store, &c, &tight).unwrap_err();
+    let err = index_tree(&repo, &mut store, grammars(), &c, &tight).unwrap_err();
     assert!(matches!(&err, Error::OverBudget { .. }), "{err:?}");
     let is_stored = |p: &str| {
         let blob = r.git(&["rev-parse", &format!("HEAD:{p}")]);
@@ -129,7 +130,7 @@ fn work_finished_before_a_failure_is_kept() {
         .iter()
         .filter(|p| is_stored(p))
         .count() as u32;
-    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed, s.cached), (4, 4 - stored, stored));
 }
 

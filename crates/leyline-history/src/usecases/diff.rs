@@ -15,8 +15,10 @@ use sorcerer_leyline_lang::budget::{Budget, OverBudget};
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::members::own_name;
 use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::ready::Ready;
 use sorcerer_leyline_lang::domain::registry::{Language, for_path};
 use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::domain::lineage::{EventKind, LineageId};
 use sorcerer_leyline_store::domain::oid::Oid;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
@@ -32,6 +34,7 @@ use crate::error::{Error, MatchError};
 use crate::ports::repository::Repository;
 use crate::usecases::index_history::index_history;
 use crate::usecases::lookup::{check_state, lineages_at};
+use crate::usecases::ready::ready_each;
 
 /// A language file on one side of the diff.
 struct Present {
@@ -72,22 +75,23 @@ fn over_budget(path: &str, seconds: f64) -> Error {
     }
 }
 
-/// One side, every file parsed in parallel, with each definition's lineage at the
-/// side's commit.
+/// One side, every file parsed in parallel with its language made ready, with each
+/// definition's lineage at the side's commit.
 fn side<'s, R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     commit: &CommitId,
     files: &[Present],
-    sources: &'s [Vec<u8>],
+    (readies, sources): (&[&'static Ready], &'s [Vec<u8>]),
     options: &Options,
 ) -> Result<Side<'s>, Error> {
     let seconds = options.file_budget_seconds;
     let parsed: Vec<Result<ParsedFile, Error>> = files
         .par_iter()
+        .zip(readies)
         .zip(sources)
-        .map(|(p, source)| {
-            parse_file(p.lang, source, Budget::seconds(seconds))
+        .map(|((p, ready), source)| {
+            parse_file(ready, source, Budget::seconds(seconds))
                 .map_err(|OverBudget| over_budget(&p.path, seconds))
         })
         .collect();
@@ -163,14 +167,15 @@ impl<S: LineageStore> Carriers<'_, S> {
 }
 
 /// What differs from `a` to `b`. Indexes the history reachable from both first.
-pub fn semantic_diff<R: Repository, S: Store + LineageStore>(
+pub fn semantic_diff<R: Repository, S: Store + LineageStore, G: Grammars + ?Sized>(
     repo: &R,
     store: &mut S,
+    grammars: &G,
     a: &CommitId,
     b: &CommitId,
     options: &Options,
 ) -> Result<SemanticDiff, Error> {
-    index_history(repo, store, &[a.clone(), b.clone()], options)?;
+    index_history(repo, store, grammars, &[a.clone(), b.clone()], options)?;
     let store = &*store;
     let (old_files, new_files) = changed_files(repo, a, b, options)?;
     let mut diff = SemanticDiff::default();
@@ -181,8 +186,25 @@ pub fn semantic_diff<R: Repository, S: Store + LineageStore>(
         files.iter().map(|p| repo.read_blob(&p.blob)).collect()
     };
     let (old_sources, new_sources) = (read(&old_files)?, read(&new_files)?);
-    let old = side(repo, store, a, &old_files, &old_sources, options)?;
-    let new = side(repo, store, b, &new_files, &new_sources, options)?;
+    // Every changed file of both sides is parsed: each one's language is made ready first.
+    let ready = |files: &[Present]| ready_each(grammars, files.iter().map(|p| p.lang));
+    let (old_ready, new_ready) = (ready(&old_files)?, ready(&new_files)?);
+    let old = side(
+        repo,
+        store,
+        a,
+        &old_files,
+        (&old_ready, &old_sources),
+        options,
+    )?;
+    let new = side(
+        repo,
+        store,
+        b,
+        &new_files,
+        (&new_ready, &new_sources),
+        options,
+    )?;
     let given = given_pairs(repo, store, a, b, &old, &new)?;
     let seconds = options.file_budget_seconds;
     let matching = match_with(&old, &new, &given, Renames::default()).map_err(|e| match e {

@@ -9,7 +9,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sorcerer_leyline_history::{BlobId, Repo};
-use sorcerer_leyline_lang::{Language, TextId, analyze, for_path, parts, whole};
+use sorcerer_leyline_lang::adapters::testing::grammars;
+use sorcerer_leyline_lang::{Grammars, Ready, TextId, analyze, for_path, parts, whole};
 
 /// What the parts of the whole history come to.
 #[derive(Default)]
@@ -40,7 +41,7 @@ fn every_file_version_of_the_corpus_is_given_back() {
     for (path, blob) in &file_versions(&repo) {
         if let Some(lang) = for_path(path) {
             let bytes = repo.read_blob(blob).unwrap();
-            cut_and_give_back(&mut totals, lang, path, &bytes);
+            cut_and_give_back(&mut totals, grammars().ready(lang).unwrap(), path, &bytes);
         }
     }
     println!(
@@ -75,7 +76,7 @@ fn file_versions(repo: &Repo) -> BTreeSet<(String, BlobId)> {
     versions
 }
 
-fn cut_and_give_back(totals: &mut Totals, lang: &Language, path: &str, bytes: &[u8]) {
+fn cut_and_give_back(totals: &mut Totals, lang: &Ready, path: &str, bytes: &[u8]) {
     let started = Instant::now();
     let defs = analyze(lang, bytes);
     let analyzed = started.elapsed();

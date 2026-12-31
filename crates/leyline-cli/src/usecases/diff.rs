@@ -79,7 +79,14 @@ where
     let (from, to) = (&request.from.commit, &request.to.commit);
     index_revs(reading, &[from.clone(), to.clone()])?;
     let view = &reading.view;
-    let d = semantic_diff(view.repo, &mut *reading.store, from, to, view.options)?;
+    let d = semantic_diff(
+        view.repo,
+        &mut *reading.store,
+        view.grammars,
+        from,
+        to,
+        view.options,
+    )?;
     let half = found(view, asking, &*reading.store, folder, request, &d)?;
     Ok(Diffed {
         from: from.clone(),

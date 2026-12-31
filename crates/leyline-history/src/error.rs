@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use sorcerer_leyline_lang::ports::grammars::NoGrammar;
 use sorcerer_leyline_store::StoreError;
 
 #[derive(thiserror::Error, Debug)]
@@ -32,6 +33,10 @@ pub enum Error {
          or raise --file-budget"
     )]
     OverBudget { path: String, seconds: f64 },
+    /// A language's grammar that could not be had for a file that was to be parsed; said
+    /// as the port says it.
+    #[error(transparent)]
+    NoGrammar(#[from] NoGrammar),
     #[error("cannot read the ignore file {0}: {1}")]
     IgnoreFile(String, String),
     #[error("the repository has no working folder")]

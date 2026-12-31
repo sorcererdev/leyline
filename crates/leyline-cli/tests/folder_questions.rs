@@ -304,7 +304,14 @@ fn the_indexer_is_asked_of_head_only() {
     // Nothing of the folder's went into the store.
     let repo = Repo::discover(h.r.path()).unwrap();
     let base = repo.resolve("HEAD").unwrap();
-    let folder = Folder::read(&repo, &base, &Options::default()).unwrap().id;
+    let folder = Folder::read(
+        &repo,
+        &sorcerer_leyline_lang::CompiledIn,
+        &base,
+        &Options::default(),
+    )
+    .unwrap()
+    .id;
     let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
         .iter()
         .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))

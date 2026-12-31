@@ -21,6 +21,7 @@ fn indexed(
     index_history(
         &repo,
         &mut store,
+        &sorcerer_leyline_lang::CompiledIn,
         std::slice::from_ref(&head),
         &Options::default(),
     )

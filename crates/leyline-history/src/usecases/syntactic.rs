@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use rayon::prelude::*;
 use sorcerer_leyline_lang::budget::{Budget, OverBudget};
 use sorcerer_leyline_lang::domain::extract::analyze_within;
-use sorcerer_leyline_lang::domain::registry::for_path;
+use sorcerer_leyline_lang::domain::registry::{Language, for_path};
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::store::Store;
 
 use crate::domain::def_at::DefAt;
@@ -15,6 +16,7 @@ use crate::domain::language_files::LanguageFiles;
 use crate::domain::options::{MAX_FILE_BYTES, Options};
 use crate::error::Error;
 use crate::ports::repository::{Reader, Repository};
+use crate::usecases::ready::ready_each;
 
 /// Language files of the commit within the size limit and not ignored, in path order,
 /// and what was skipped.
@@ -101,10 +103,13 @@ where
 /// Parsed blobs are written in batches, so a run that fails or is interrupted part-way
 /// keeps the batches it finished. A file whose analysis takes longer than the budget
 /// fails the run with `Error::OverBudget`, naming the first such file in path order of
-/// its batch, once the rest of the batch is stored.
-pub fn index_tree<R: Repository>(
+/// its batch, once the rest of the batch is stored. A grammar is asked of `grammars`
+/// only for the languages of the blobs the store lacks, before any is parsed; one that
+/// cannot be had fails the run with `Error::NoGrammar`, and nothing is stored.
+pub fn index_tree<R: Repository, G: Grammars + ?Sized>(
     repo: &R,
     store: &mut dyn Store,
+    grammars: &G,
     commit: &CommitId,
     options: &Options,
 ) -> Result<IndexSummary, Error> {
@@ -112,25 +117,29 @@ pub fn index_tree<R: Repository>(
     let files = &listing.files;
     // Blobs to parse, each under the first path it has, in path order.
     let mut missing: BTreeSet<(&BlobId, &'static str)> = BTreeSet::new();
-    let mut todo: Vec<(&BlobId, &'static str, &str)> = Vec::new();
+    let mut lacking: Vec<(&BlobId, &'static Language, &str)> = Vec::new();
     for (file, lang) in files {
         if !missing.contains(&(&file.blob, lang.name))
             && store.blob_defs(&file.blob.0.0, lang.name)?.is_none()
         {
             missing.insert((&file.blob, lang.name));
-            todo.push((&file.blob, lang.name, &file.path));
+            lacking.push((&file.blob, *lang, &file.path));
         }
     }
+    let readies = ready_each(grammars, lacking.iter().map(|(_, lang, _)| *lang))?;
+    let todo: Vec<_> = lacking
+        .iter()
+        .zip(readies)
+        .map(|(&(blob, _, path), ready)| (blob, ready, path))
+        .collect();
     let seconds = options.file_budget_seconds;
     let parsed = in_batches(
         &todo,
         BATCH,
         || repo.reader(),
-        |reader, (blob, name, path)| {
-            let lang = sorcerer_leyline_lang::domain::registry::by_name(name)
-                .expect("language came from the registry");
+        |reader, (blob, ready, path)| {
             let source = reader.read_blob(blob)?;
-            match analyze_within(lang, &source, Budget::seconds(seconds)) {
+            match analyze_within(ready, &source, Budget::seconds(seconds)) {
                 Ok(defs) => Ok((blob.0.0.clone(), defs)),
                 Err(OverBudget) => Err(Error::OverBudget {
                     path: path.to_string(),

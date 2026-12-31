@@ -216,7 +216,15 @@ mod tests {
         )
         .unwrap();
         let env = &bench.env;
-        let diff = semantic_diff(&env.repo, &mut store, &base, &folder, &env.options).unwrap();
+        let diff = semantic_diff(
+            &env.repo,
+            &mut store,
+            &sorcerer_leyline_lang::CompiledIn,
+            &base,
+            &folder,
+            &env.options,
+        )
+        .unwrap();
         let heard = Heard::default();
         let mut half = HeardHalf::new(&heard, index, &["a.py", "b.py"]);
         let disk = HeardFolder {

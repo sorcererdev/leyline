@@ -35,6 +35,7 @@ pub(crate) fn defs<R: Repository, S: Store, N: Notes, P: TypedPaths>(
     let summary = index_tree(
         view.repo,
         &mut *reading.store,
+        view.grammars,
         &request.commit,
         view.options,
     )?;

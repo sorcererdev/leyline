@@ -51,7 +51,14 @@ where
     index_revs(reading, &[from.clone(), to.clone()])?;
     let read = files_read(&reading.view, request)?;
     let view = &reading.view;
-    let diff = semantic_diff(view.repo, &mut *reading.store, from, to, view.options)?;
+    let diff = semantic_diff(
+        view.repo,
+        &mut *reading.store,
+        view.grammars,
+        from,
+        to,
+        view.options,
+    )?;
     let defs_a = defs_at(view.repo, &*reading.store, from, view.options)?;
     let defs_b = defs_at(view.repo, &*reading.store, to, view.options)?;
     let under = request.under.as_ref().map(|u| u.from_root.as_str());

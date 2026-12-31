@@ -28,7 +28,7 @@ impl Source for Unwatched {
         base: &CommitId,
         options: &Options,
     ) -> Result<Folder, sorcerer_leyline_history::Error> {
-        Folder::read(repo, base, options)
+        Folder::read(repo, &sorcerer_leyline_lang::CompiledIn, base, options)
     }
 
     fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, Unfollowed> {

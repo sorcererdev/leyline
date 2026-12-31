@@ -3,6 +3,7 @@ use std::path::Path;
 use sorcerer_leyline_history::{
     Error, IndexSummary, MAX_FILE_BYTES, Options, Repo, defs_at, index_tree,
 };
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_lang::address;
 use sorcerer_leyline_platform::{files, testing};
 use sorcerer_leyline_store::SqliteStore;
@@ -32,7 +33,7 @@ fn indexes_only_language_files() {
     r.write(".venv/x.py", "x = 1\n");
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    let summary = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let summary = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!(
         summary,
         IndexSummary {
@@ -58,8 +59,8 @@ fn a_second_run_parses_nothing() {
     r.write("a.py", TWO_FNS);
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
-    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!(s.parsed, 0);
     assert_eq!(s.cached, 1);
 }
@@ -71,7 +72,7 @@ fn identical_files_are_parsed_once() {
     r.write("b/copy.py", TWO_FNS);
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!(s.files, 2);
     assert_eq!(s.parsed, 1);
 }
@@ -84,10 +85,10 @@ fn only_changed_blobs_are_parsed_at_the_next_commit() {
     r.write("c.py", "c = 3\n");
     let c1 = repo.resolve(&r.commit("one")).unwrap();
     let mut store = open_store(&dir);
-    index_tree(&repo, &mut store, &c1, &Options::default()).unwrap();
+    index_tree(&repo, &mut store, grammars(), &c1, &Options::default()).unwrap();
     r.write("b.py", "b = 22\n");
     let c2 = repo.resolve(&r.commit("two")).unwrap();
-    let s = index_tree(&repo, &mut store, &c2, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c2, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed, s.cached), (3, 1, 2));
 }
 
@@ -100,7 +101,7 @@ fn large_files_are_skipped_and_counted() {
     r.write("a.py", "a = 1\n");
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!(s.skipped_large, 1);
     assert_eq!(s.files, 1);
     let defs = defs_at(&repo, &store, &c, &Options::default()).unwrap();
@@ -119,8 +120,8 @@ fn defs_at_an_older_commit_sees_the_older_tree() {
     r.write("b.py", "def h():\n    return 3\n");
     let c2 = repo.resolve(&r.commit("two")).unwrap();
     let mut store = open_store(&dir);
-    index_tree(&repo, &mut store, &c1, &Options::default()).unwrap();
-    index_tree(&repo, &mut store, &c2, &Options::default()).unwrap();
+    index_tree(&repo, &mut store, grammars(), &c1, &Options::default()).unwrap();
+    index_tree(&repo, &mut store, grammars(), &c2, &Options::default()).unwrap();
     let names = |c| -> Vec<String> {
         defs_at(&repo, &store, c, &Options::default())
             .unwrap()
@@ -150,7 +151,7 @@ fn defs_at_is_the_same_with_one_thread_and_many() {
         pool.install(|| {
             let dir = tempfile::tempdir().unwrap();
             let mut store = open_store(&dir);
-            index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+            index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
             defs_at(&repo, &store, &c, &Options::default())
                 .unwrap()
                 .into_iter()
@@ -191,7 +192,7 @@ fn a_tree_with_a_submodule_can_be_indexed() {
     r.git(&["add", "a.py"]);
     let c = repo.resolve(&r.commit_index("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed), (1, 1));
     assert_eq!((s.skipped_submodules, s.skipped_symlinks), (1, 0));
 }
@@ -211,7 +212,7 @@ fn symlinks_are_skipped_and_counted() {
     }
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed), (1, 1));
     assert_eq!((s.skipped_symlinks, s.skipped_submodules), (2, 0));
     let paths: Vec<String> = defs_at(&repo, &store, &c, &Options::default())
@@ -248,7 +249,7 @@ fn a_non_utf8_path_is_skipped_and_counted() {
     r.git(&["add", "a.py"]);
     let c = repo.resolve(&r.commit_index("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed, s.skipped_non_utf8), (1, 1, 1));
     let paths: Vec<String> = defs_at(&repo, &store, &c, &Options::default())
         .unwrap()
@@ -269,7 +270,7 @@ fn a_bare_repository_can_be_indexed() {
     let repo = Repo::discover(&bare).unwrap();
     let c = repo.resolve("HEAD").unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, grammars(), &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed), (1, 1));
     assert_eq!(
         defs_at(&repo, &store, &c, &Options::default())

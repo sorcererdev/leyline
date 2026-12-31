@@ -250,6 +250,6 @@ fn defs_from_the_store<R: Repository, N, S: StoreFile>(
     commit: &CommitId,
 ) -> Result<Vec<DefAt>, Error> {
     let store = store.open()?;
-    index_tree(view.repo, store, commit, view.options)?;
+    index_tree(view.repo, store, view.grammars, commit, view.options)?;
     Ok(defs_at(view.repo, &*store, commit, view.options)?)
 }

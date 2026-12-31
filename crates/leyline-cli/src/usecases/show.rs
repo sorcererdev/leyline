@@ -97,7 +97,13 @@ where
     N: Notes,
 {
     let view = &reading.view;
-    let summary = index_tree(view.repo, &mut *reading.store, commit, view.options)?;
+    let summary = index_tree(
+        view.repo,
+        &mut *reading.store,
+        view.grammars,
+        commit,
+        view.options,
+    )?;
     view.notes.tree_indexed(&summary);
     Ok(defs_at(view.repo, &*reading.store, commit, view.options)?)
 }
@@ -114,7 +120,7 @@ where
     S: Store + LineageStore,
 {
     let view = &reading.view;
-    index_folder_step(view.repo, &mut *reading.store, view.options)?;
+    index_folder_step(view.repo, &mut *reading.store, view.grammars, view.options)?;
     match lineages_at(view.repo, &*reading.store, commit, view.options) {
         Ok(tracked) => Ok(Some(
             tracked

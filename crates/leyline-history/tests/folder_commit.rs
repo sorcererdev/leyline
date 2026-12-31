@@ -9,6 +9,7 @@ use sorcerer_leyline_history::{
     CommitId, Error, Folder, IgnoreSet, Options, Repo, events_at, index_folder_step, index_history,
     lineages_at, semantic_diff,
 };
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_platform::testing;
 use sorcerer_leyline_store::{Event, EventKind, LineageId, LineageStore, SqliteStore};
 use sorcerer_leyline_testkit::{TestRepo, empty_git_config};
@@ -92,7 +93,7 @@ fn open(dir: &tempfile::TempDir, name: &str) -> SqliteStore {
 
 fn with_folder(w: &World) -> (Repo, CommitId) {
     let repo = Repo::discover(w.r.path()).unwrap();
-    let folder = Folder::read(&repo, &w.c0, &Options::default()).unwrap();
+    let folder = Folder::read(&repo, grammars(), &w.c0, &Options::default()).unwrap();
     let id = folder.id.clone();
     (repo.with_folder(folder), id)
 }
@@ -145,9 +146,23 @@ fn the_folder_answers_as_the_commit_it_becomes() {
 
     let mut a = open(&dir, "a.db");
     a.keep_unwritten(&fid.0);
-    index_history(&repo, &mut a, std::slice::from_ref(&fid), &options).unwrap();
+    index_history(
+        &repo,
+        &mut a,
+        grammars(),
+        std::slice::from_ref(&fid),
+        &options,
+    )
+    .unwrap();
     let mut b = open(&dir, "b.db");
-    index_history(&plain, &mut b, std::slice::from_ref(&w.c1), &options).unwrap();
+    index_history(
+        &plain,
+        &mut b,
+        grammars(),
+        std::slice::from_ref(&w.c1),
+        &options,
+    )
+    .unwrap();
 
     let in_folder = held_defs(&repo, &a, &fid);
     let in_commit = held_defs(&plain, &b, &w.c1);
@@ -208,8 +223,8 @@ fn semantic_diff_reads_the_folder_as_the_second_commit() {
     let mut a = open(&dir, "a.db");
     a.keep_unwritten(&fid.0);
     let mut b = open(&dir, "b.db");
-    let from_folder = semantic_diff(&repo, &mut a, &w.c0, &fid, &options).unwrap();
-    let from_commit = semantic_diff(&plain, &mut b, &w.c0, &w.c1, &options).unwrap();
+    let from_folder = semantic_diff(&repo, &mut a, grammars(), &w.c0, &fid, &options).unwrap();
+    let from_commit = semantic_diff(&plain, &mut b, grammars(), &w.c0, &w.c1, &options).unwrap();
     assert_eq!(from_folder, from_commit);
     assert!(!from_commit.added.is_empty());
     assert!(!from_commit.removed.is_empty());
@@ -227,8 +242,15 @@ fn the_folder_leaves_no_row_in_the_store() {
     let options = Options::default();
     let mut a = open(&dir, "a.db");
     a.keep_unwritten(&fid.0);
-    let base_only = index_history(&repo, &mut a, std::slice::from_ref(&w.c0), &options).unwrap();
-    let with = semantic_diff(&repo, &mut a, &w.c0, &fid, &options).unwrap();
+    let base_only = index_history(
+        &repo,
+        &mut a,
+        grammars(),
+        std::slice::from_ref(&w.c0),
+        &options,
+    )
+    .unwrap();
+    let with = semantic_diff(&repo, &mut a, grammars(), &w.c0, &fid, &options).unwrap();
     assert!(!with.added.is_empty());
     assert!(a.has_commit(&fid.0).unwrap());
     drop(a);
@@ -236,7 +258,14 @@ fn the_folder_leaves_no_row_in_the_store() {
     let reopened = open(&dir, "a.db");
     assert!(!reopened.has_commit(&fid.0).unwrap());
     let mut fresh = open(&dir, "fresh.db");
-    index_history(&plain, &mut fresh, std::slice::from_ref(&w.c0), &options).unwrap();
+    index_history(
+        &plain,
+        &mut fresh,
+        grammars(),
+        std::slice::from_ref(&w.c0),
+        &options,
+    )
+    .unwrap();
     let mut total = 0;
     for (_, _, l) in held_defs(&plain, &reopened, &w.c0) {
         let stored = reopened.events(l).unwrap();
@@ -258,7 +287,14 @@ fn a_commit_is_read_as_before() {
     let plain = Repo::discover(w.r.path()).unwrap();
     let options = Options::default();
     let mut store = open(&dir, "s.db");
-    index_history(&plain, &mut store, &[w.c0.clone(), w.c1.clone()], &options).unwrap();
+    index_history(
+        &plain,
+        &mut store,
+        grammars(),
+        &[w.c0.clone(), w.c1.clone()],
+        &options,
+    )
+    .unwrap();
     for at in [&w.c0, &w.c1] {
         let listed = |r: &Repo| {
             r.files_at(at, &IgnoreSet::empty())
@@ -299,14 +335,22 @@ fn a_held_file_changes_nothing() {
         format!("def edit_me(a, b):\n    return (a + b\n\n\n{KEEP}"),
     );
     let repo = Repo::discover(r.path()).unwrap();
-    let folder = Folder::read(&repo, &base, &Options::default()).unwrap();
+    let folder = Folder::read(&repo, grammars(), &base, &Options::default()).unwrap();
     assert_eq!(folder.held, vec!["a.py".to_string()]);
     let fid = folder.id.clone();
     let repo = repo.with_folder(folder);
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(&dir, "s.db");
     store.keep_unwritten(&fid.0);
-    let diff = semantic_diff(&repo, &mut store, &base, &fid, &Options::default()).unwrap();
+    let diff = semantic_diff(
+        &repo,
+        &mut store,
+        grammars(),
+        &base,
+        &fid,
+        &Options::default(),
+    )
+    .unwrap();
     assert_eq!(diff, Default::default());
     assert_eq!(
         held_defs(&repo, &store, &fid),
@@ -326,15 +370,29 @@ fn the_folder_step_alone_runs_only_on_a_stored_base_under_the_same_parameters() 
     // Nothing stored: nothing is run, and nothing is held.
     let mut a = open(&dir, "a.db");
     a.keep_unwritten(&fid.0);
-    assert!(!index_folder_step(&repo, &mut a, &options).unwrap());
+    assert!(!index_folder_step(&repo, &mut a, grammars(), &options).unwrap());
     assert!(!a.has_commit(&fid.0).unwrap());
 
     // The base stored: the folder's step is run, and equals the full run's.
-    let summary = index_history(&plain, &mut a, std::slice::from_ref(&w.c0), &options).unwrap();
-    assert!(index_folder_step(&repo, &mut a, &options).unwrap());
+    let summary = index_history(
+        &plain,
+        &mut a,
+        grammars(),
+        std::slice::from_ref(&w.c0),
+        &options,
+    )
+    .unwrap();
+    assert!(index_folder_step(&repo, &mut a, grammars(), &options).unwrap());
     let mut b = open(&dir, "b.db");
     b.keep_unwritten(&fid.0);
-    let full = index_history(&repo, &mut b, std::slice::from_ref(&fid), &options).unwrap();
+    let full = index_history(
+        &repo,
+        &mut b,
+        grammars(),
+        std::slice::from_ref(&fid),
+        &options,
+    )
+    .unwrap();
     assert_eq!(held_defs(&repo, &a, &fid), held_defs(&repo, &b, &fid));
     // The folder is not counted among the commits.
     assert_eq!(full.commits, summary.commits);
@@ -349,7 +407,7 @@ fn the_folder_step_alone_runs_only_on_a_stored_base_under_the_same_parameters() 
     };
     let mut c = open(&dir, "a.db");
     c.keep_unwritten(&fid.0);
-    assert!(!index_folder_step(&repo, &mut c, &other).unwrap());
+    assert!(!index_folder_step(&repo, &mut c, grammars(), &other).unwrap());
     assert!(!c.has_commit(&fid.0).unwrap());
     assert!(c.has_commit(&w.c0.0).unwrap());
     assert!(c.recorded_params().unwrap().is_some());
@@ -364,7 +422,7 @@ fn a_store_not_told_to_keep_the_folder_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(&dir, "s.db");
     let tips = [w.c0.clone(), fid.clone()];
-    let refused = index_history(&repo, &mut store, &tips, &options);
+    let refused = index_history(&repo, &mut store, grammars(), &tips, &options);
     assert!(
         matches!(refused, Err(Error::FolderNotKept)),
         "the folder was indexed or the error is another: {refused:?}"
@@ -376,13 +434,20 @@ fn a_store_not_told_to_keep_the_folder_is_refused() {
     assert!(!store.has_commit(&fid.0).unwrap());
     // The step alone, with the base indexed, is refused too.
     let mut store = open(&dir, "s.db");
-    index_history(&repo, &mut store, std::slice::from_ref(&w.c0), &options).unwrap();
+    index_history(
+        &repo,
+        &mut store,
+        grammars(),
+        std::slice::from_ref(&w.c0),
+        &options,
+    )
+    .unwrap();
     assert!(matches!(
-        index_folder_step(&repo, &mut store, &options),
+        index_folder_step(&repo, &mut store, grammars(), &options),
         Err(Error::FolderNotKept)
     ));
     assert!(!store.has_commit(&fid.0).unwrap());
     // Told, it is held.
     store.keep_unwritten(&fid.0);
-    assert!(index_folder_step(&repo, &mut store, &options).unwrap());
+    assert!(index_folder_step(&repo, &mut store, grammars(), &options).unwrap());
 }

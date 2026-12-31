@@ -117,7 +117,14 @@ impl World {
     fn folder_has_a_row(&self) -> bool {
         let repo = Repo::discover(self.r.path()).unwrap();
         let head = repo.resolve("HEAD").unwrap();
-        let id = Folder::read(&repo, &head, &Options::default()).unwrap().id;
+        let id = Folder::read(
+            &repo,
+            &sorcerer_leyline_lang::CompiledIn,
+            &head,
+            &Options::default(),
+        )
+        .unwrap()
+        .id;
         let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
             .iter()
             .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
@@ -598,7 +605,14 @@ fn a_question_about_the_folder_writes_nothing_into_it() {
     use sorcerer_leyline_store::LineageStore;
     let repo = Repo::discover(w.r.path()).unwrap();
     let head = repo.resolve("HEAD").unwrap();
-    let id = Folder::read(&repo, &head, &Options::default()).unwrap().id;
+    let id = Folder::read(
+        &repo,
+        &sorcerer_leyline_lang::CompiledIn,
+        &head,
+        &Options::default(),
+    )
+    .unwrap()
+    .id;
     assert!(!store.has_commit(&id.0).unwrap());
 }
 

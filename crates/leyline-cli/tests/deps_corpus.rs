@@ -2763,7 +2763,15 @@ fn time_the_warm_dependency_half(repo: &Repo, store: &Path, ends: &[CommitId; 2]
     let mut lineage = SqliteStore::open(store, &languages).unwrap();
     let options = Options::default();
     let t = Instant::now();
-    let d = semantic_diff(repo, &mut lineage, &ends[0], &ends[1], &options).unwrap();
+    let d = semantic_diff(
+        repo,
+        &mut lineage,
+        &sorcerer_leyline_lang::CompiledIn,
+        &ends[0],
+        &ends[1],
+        &options,
+    )
+    .unwrap();
     eprintln!("  semantic diff (stored history): {}", ms(t.elapsed()));
     let renames = Some(&d.renames).filter(|r| !r.is_empty());
     let deps = SqliteDepsStore::open(&SqliteDepsStore::path_beside(store)).unwrap();

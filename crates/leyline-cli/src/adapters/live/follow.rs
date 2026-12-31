@@ -231,7 +231,7 @@ mod tests {
             base: &CommitId,
             options: &Options,
         ) -> Result<Folder, sorcerer_leyline_history::Error> {
-            Folder::read(repo, base, options)
+            Folder::read(repo, &sorcerer_leyline_lang::CompiledIn, base, options)
         }
 
         fn changed(
@@ -279,7 +279,7 @@ mod tests {
                 let why = "cannot read tests/t.py: held by another program";
                 return Err(sorcerer_leyline_history::Error::HeldByAnother(why.into()));
             }
-            Folder::read(repo, base, options)
+            Folder::read(repo, &sorcerer_leyline_lang::CompiledIn, base, options)
         }
 
         fn changed(

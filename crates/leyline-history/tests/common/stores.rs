@@ -1,6 +1,7 @@
 //! A store opened for a test, and one indexed in a given order.
 
 use sorcerer_leyline_history::{CommitId, Options, Repo, index_history};
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_store::SqliteStore;
 
 pub fn open_store(dir: &tempfile::TempDir, name: &str) -> SqliteStore {
@@ -23,7 +24,7 @@ pub fn indexed(
     let mut store = open_store(dir, name);
     let mut events = 0;
     for tips in runs {
-        events += index_history(repo, &mut store, tips, &Options::default())
+        events += index_history(repo, &mut store, grammars(), tips, &Options::default())
             .map_err(|e| format!("index_history: {e}"))?
             .events;
     }

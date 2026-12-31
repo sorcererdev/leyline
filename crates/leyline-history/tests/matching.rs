@@ -8,7 +8,8 @@ use sorcerer_leyline_history::{
     GivenPair, MatchError, MatchWork, Matching, Origin, Side, SideFile, match_commit, match_with,
     match_work_on_this_thread,
 };
-use sorcerer_leyline_lang::{Budget, Renames, for_path, parse_file};
+use sorcerer_leyline_lang::adapters::testing::grammars;
+use sorcerer_leyline_lang::{Budget, Grammars, Renames, for_path, parse_file};
 use sorcerer_leyline_store::{EventKind, LineageId};
 
 use EventKind::*;
@@ -35,7 +36,9 @@ impl Files {
                 .enumerate()
                 .map(|(f, (path, source))| {
                     let lang = for_path(path).unwrap_or_else(|| panic!("no language for {path}"));
-                    let parsed = parse_file(lang, source, Budget::unlimited()).unwrap();
+                    let parsed =
+                        parse_file(grammars().ready(lang).unwrap(), source, Budget::unlimited())
+                            .unwrap();
                     let lineages = if old {
                         (0..parsed.defs().defs.len())
                             .map(|i| {

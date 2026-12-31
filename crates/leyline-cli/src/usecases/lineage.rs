@@ -274,6 +274,7 @@ mod tests {
                 repo: &repo,
                 options: &bench.env.options,
                 notes: &heard,
+                grammars: &sorcerer_leyline_lang::CompiledIn,
             },
             store: &mut store,
         };

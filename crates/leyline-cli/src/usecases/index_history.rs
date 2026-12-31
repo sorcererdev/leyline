@@ -27,7 +27,13 @@ where
     N: Notes,
 {
     let view = &reading.view;
-    let summary = index_history(view.repo, &mut *reading.store, tips, view.options)?;
+    let summary = index_history(
+        view.repo,
+        &mut *reading.store,
+        view.grammars,
+        tips,
+        view.options,
+    )?;
     if summary.rebuilt {
         view.notes.history_rebuilt();
     }

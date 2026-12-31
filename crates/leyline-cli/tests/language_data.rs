@@ -98,7 +98,14 @@ fn store_built_under(old: &Language, path: &Path, r: &TestRepo, blobs: &[(String
     }
     let repo = Repo::discover(r.path()).unwrap();
     let head = repo.resolve("HEAD").unwrap();
-    let summary = index_history(&repo, &mut store, &[head], &Options::default()).unwrap();
+    let summary = index_history(
+        &repo,
+        &mut store,
+        &sorcerer_leyline_lang::CompiledIn,
+        &[head],
+        &Options::default(),
+    )
+    .unwrap();
     summary.processed
 }
 

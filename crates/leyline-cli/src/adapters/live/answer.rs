@@ -148,7 +148,13 @@ mod tests {
         };
         env.notes = NotesInForce::Watch(WatchNotes::default());
         let head = env.repo.resolve("HEAD").unwrap();
-        let folder = Folder::read(&env.repo, &head, &env.options).unwrap();
+        let folder = Folder::read(
+            &env.repo,
+            &sorcerer_leyline_lang::CompiledIn,
+            &head,
+            &env.options,
+        )
+        .unwrap();
         env.attach(folder);
         r.write("a.txt", "b\n");
         r.commit("two");

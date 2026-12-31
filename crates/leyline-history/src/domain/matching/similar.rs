@@ -635,7 +635,8 @@ mod tests {
     use std::cmp::Reverse;
     use std::collections::BTreeSet;
 
-    use sorcerer_leyline_lang::{Budget, Renames, for_path, parse_file};
+    use sorcerer_leyline_lang::adapters::testing::grammars;
+    use sorcerer_leyline_lang::{Budget, Grammars, Renames, for_path, parse_file};
 
     use super::{Best, Scored};
     use crate::domain::matching::classes::tests::Rng;
@@ -650,7 +651,7 @@ mod tests {
                 .map(|(path, source)| SideFile {
                     path: path.to_string(),
                     parsed: parse_file(
-                        for_path(path).unwrap(),
+                        grammars().ready(for_path(path).unwrap()).unwrap(),
                         source.as_bytes(),
                         Budget::unlimited(),
                     )

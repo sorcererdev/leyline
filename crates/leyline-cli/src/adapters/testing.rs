@@ -143,6 +143,7 @@ impl Bench {
             repo: &self.env.repo,
             options: &self.env.options,
             notes,
+            grammars: &sorcerer_leyline_lang::CompiledIn,
         }
     }
 }

@@ -41,7 +41,12 @@ impl<'a> DiskFolder<'a> {
 
 impl WorkingFolder for DiskFolder<'_> {
     fn read_on(&self, base: &CommitId) -> Result<Folder, Error> {
-        Ok(Folder::read(self.repo, base, self.options)?)
+        Ok(Folder::read(
+            self.repo,
+            &sorcerer_leyline_lang::CompiledIn,
+            base,
+            self.options,
+        )?)
     }
 
     fn inputs_changed(

@@ -278,7 +278,12 @@ impl Env {
             return Ok(folder.id.clone());
         }
         let head = self.repo.resolve("HEAD")?;
-        let folder = Folder::read(&self.repo, &head, &self.options)?;
+        let folder = Folder::read(
+            &self.repo,
+            &sorcerer_leyline_lang::CompiledIn,
+            &head,
+            &self.options,
+        )?;
         let id = folder.id.clone();
         self.attach(folder);
         Ok(id)
@@ -334,6 +339,7 @@ impl Env {
             repo: &self.repo,
             options: &self.options,
             notes: &self.notes,
+            grammars: &sorcerer_leyline_lang::CompiledIn,
         }
     }
 
