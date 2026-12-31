@@ -293,6 +293,7 @@ fn try_half(
         repo,
         &mut deps,
         dir,
+        &sorcerer_leyline_lang::CompiledIn,
         commit,
         python(),
         &Options::default(),

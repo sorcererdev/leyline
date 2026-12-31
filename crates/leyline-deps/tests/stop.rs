@@ -12,6 +12,7 @@ use sorcerer_leyline_deps::{
     Ask, DepsConfig, Found, TreeDeps, Unavailable, deps_at, find_in, stop_runs,
 };
 use sorcerer_leyline_history::{CommitId, Error, Options, Repo};
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_store::SqliteDepsStore;
 use sorcerer_leyline_testkit::{TestRepo, helper_program, waiting_indexer};
 
@@ -65,6 +66,7 @@ fn ask(
         &Repo::discover(repo).unwrap(),
         &mut deps,
         dir,
+        grammars(),
         commit,
         python(),
         &Options::default(),

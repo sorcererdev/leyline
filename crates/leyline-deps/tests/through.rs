@@ -13,6 +13,8 @@ use sorcerer_leyline_deps::{
     through_dependency,
 };
 use sorcerer_leyline_history::{CommitId, Options, Repo, SemanticDiff, semantic_diff};
+use sorcerer_leyline_lang::adapters::testing::grammars;
+use sorcerer_leyline_lang::adapters::testing::ready;
 use sorcerer_leyline_lang::{Budget, Renames, parse_file};
 use sorcerer_leyline_store::{SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::{TestRepo, fake_indexer, helper_program};
@@ -97,7 +99,7 @@ fn run(a: &Tree, b: &Tree) -> Run {
 /// No definition of a file of `tree` is partial: each parses cleanly.
 fn assert_not_partial(tree: &Tree) {
     for (path, text) in tree.files {
-        let parsed = parse_file(python(), text.as_bytes(), Budget::unlimited()).unwrap();
+        let parsed = parse_file(ready("python"), text.as_bytes(), Budget::unlimited()).unwrap();
         for def in &parsed.defs().defs {
             assert!(!def.partial, "{path}: {} is partial in:\n{text}", def.name);
         }
@@ -214,6 +216,7 @@ fn deps(
         repo,
         &mut store,
         dir,
+        grammars(),
         commit,
         python(),
         &Options::default(),

@@ -2,11 +2,12 @@
 //! indexer (design 8.1).
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::Deserialize;
+use sorcerer_leyline_lang::domain::ready::Ready;
 
 use super::graph::Rules;
 use super::index::Columns;
@@ -377,8 +378,10 @@ fn check_write(files: &[WriteFile], exported: &GlobSet) -> Result<(), String> {
 }
 
 /// The config of a registered language, parsed once; None for a language without
-/// `deps.toml`. A registered file that does not parse, or whose `exports` or `bases`
-/// query does not compile for the language's grammar, is a bug of the build: a panic.
+/// `deps.toml`. Data alone: no grammar is asked for, and the `exports` and `bases`
+/// queries are checked against the language's grammar only by [`check_queries`], when
+/// its files are parsed. A registered file that does not parse is a bug of the build: a
+/// panic.
 pub fn config_of(
     language: &sorcerer_leyline_lang::domain::registry::Language,
 ) -> Option<&'static DepsConfig> {
@@ -391,18 +394,46 @@ pub fn config_of(
                 let text = l.deps_toml()?;
                 let config = DepsConfig::parse(text)
                     .unwrap_or_else(|e| panic!("languages/{}/deps.toml: {e}", l.name));
-                for (key, query) in [("exports", &config.exports), ("bases", &config.bases)] {
-                    if let Some(query) = query {
-                        l.check_query(query).unwrap_or_else(|e| {
-                            panic!("languages/{}/deps.toml: {key}: {e}", l.name)
-                        });
-                    }
-                }
                 Some((l.name, config))
             })
             .collect()
     });
     all.get(language.name)
+}
+
+/// Checks the `exports` and `bases` queries of the `deps.toml` of `ready`'s language
+/// against its grammar, once a language for the process: called where its files are
+/// about to be parsed, so that no other language's grammar is asked for. A query that
+/// does not compile is a bug of the build: a panic naming the file and the key. Only a
+/// registered language is checked: a language made for a test keeps the registered
+/// one's `deps.toml` but may have another grammar.
+pub fn check_queries(ready: &Ready) {
+    static CHECKED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let language = ready.language();
+    let registered = sorcerer_leyline_lang::domain::registry::by_name(language.name)
+        .is_some_and(|l| std::ptr::eq(l, language));
+    let Some(config) = config_of(language).filter(|_| registered) else {
+        return;
+    };
+    // A check that panicked recorded nothing, so the lock is taken back as it was.
+    let mut checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if checked.contains(&language.name) {
+        return;
+    }
+    check_queries_of(language.name, config, ready);
+    checked.push(language.name);
+}
+
+/// Checks `config`'s queries against `ready`'s grammar, panicking with
+/// `languages/<name>/deps.toml: <key>: …` for the first that does not compile.
+fn check_queries_of(name: &str, config: &DepsConfig, ready: &Ready) {
+    for (key, query) in [("exports", &config.exports), ("bases", &config.bases)] {
+        if let Some(query) = query {
+            ready
+                .check_query(query)
+                .unwrap_or_else(|e| panic!("languages/{name}/deps.toml: {key}: {e}"));
+        }
+    }
 }
 
 /// A language's `setup.toml`: how `leyline setup` installs its indexer into the user's
@@ -485,4 +516,32 @@ pub fn setup_of(
             .collect()
     });
     all.get(language.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DepsConfig, check_queries_of, config_of};
+    use sorcerer_leyline_lang::adapters::testing;
+
+    /// A query that does not compile for the grammar is a panic naming the language's
+    /// file and the key, as when every language was checked at once.
+    #[test]
+    fn a_query_that_does_not_compile_names_its_file_and_key() {
+        let (name, config) = sorcerer_leyline_lang::all()
+            .iter()
+            .find_map(|l| config_of(l).map(|c| (l.name, c)))
+            .expect("a language gives a deps.toml");
+        let broken = DepsConfig {
+            exports: Some("(no_such_node_kind) @entry".to_string()),
+            ..config.clone()
+        };
+        let ready = testing::ready(name);
+        let panicked = std::panic::catch_unwind(|| check_queries_of(name, &broken, ready))
+            .expect_err("a query that does not compile panics");
+        let said = panicked
+            .downcast_ref::<String>()
+            .expect("the panic says a formatted message");
+        let start = format!("languages/{name}/deps.toml: exports: ");
+        assert!(said.starts_with(&start), "{said}");
+    }
 }

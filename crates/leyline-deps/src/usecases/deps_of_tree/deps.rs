@@ -9,6 +9,7 @@ use sorcerer_leyline_history::error::Error;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_lang::domain::registry::Language;
 use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::deps_store::DepsStore;
 
 use super::derive::{Meanings, derive};
@@ -42,11 +43,13 @@ pub struct Ask<'a> {
 }
 
 /// The dependency half of `commit` for `language`, as [`crate::deps_at`] says, the
-/// indexer run in `workplace`.
-pub fn deps_at<R: Repository, D: DepsStore, W: Workplace>(
+/// indexer run in `workplace` and the files parsed with `grammars`.
+#[allow(clippy::too_many_arguments)]
+pub fn deps_at<R: Repository, D: DepsStore, W: Workplace, G: Grammars + ?Sized>(
     repo: &R,
     deps: &mut D,
     workplace: &W,
+    grammars: &G,
     commit: &CommitId,
     language: &'static Language,
     options: &Options,
@@ -67,6 +70,7 @@ pub fn deps_at<R: Repository, D: DepsStore, W: Workplace>(
     };
     derive(
         repo,
+        grammars,
         commit,
         language,
         keyed.config,

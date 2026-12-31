@@ -59,6 +59,7 @@ where
     let run = edited_tree(
         view.repo,
         asking.workplace,
+        view.grammars,
         commit,
         r.tree.language,
         view.options,

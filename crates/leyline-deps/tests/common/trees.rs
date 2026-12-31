@@ -7,9 +7,10 @@ use sorcerer_leyline_deps::testing::FakeIndex;
 use sorcerer_leyline_deps::{
     Columns, Graph, Index, NotCovered, Places, Positions, TreeFile, graph, places, positions,
 };
+use sorcerer_leyline_lang::adapters::testing::ready;
 use sorcerer_leyline_lang::{Budget, ParsedFile, parse_file};
 
-use super::python_data::{python, python_modules, rules};
+use super::python_data::{python_modules, rules};
 
 pub fn sources(files: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
     files
@@ -40,8 +41,8 @@ pub fn parse_read<'a>(
                 .iter()
                 .find(|(p, _)| p == path)
                 .unwrap_or_else(|| panic!("no file {path}"));
-            let parsed =
-                parse_file(python(), text.as_bytes(), Budget::unlimited()).expect("unlimited");
+            let parsed = parse_file(ready("python"), text.as_bytes(), Budget::unlimited())
+                .expect("unlimited");
             (path, parsed)
         })
         .collect()

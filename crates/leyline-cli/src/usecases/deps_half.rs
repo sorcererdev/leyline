@@ -73,9 +73,11 @@ where
     I: Indexers,
 {
     let (commit, language) = (asked.commit, asked.language);
-    let (repo, options) = (view.repo, view.options);
+    let (repo, options, grammars) = (view.repo, view.options, view.grammars);
     through_the_half(view, asking, asked, |store, workplace, ask| {
-        deps_of_tree::deps_at(repo, store, workplace, commit, language, options, ask)
+        deps_of_tree::deps_at(
+            repo, store, workplace, grammars, commit, language, options, ask,
+        )
     })
 }
 
@@ -97,11 +99,11 @@ where
     I: Indexers,
 {
     let fresh = matches!(stored, StoredTable::Ignored);
-    let (repo, options) = (view.repo, view.options);
+    let (repo, options, grammars) = (view.repo, view.options, view.grammars);
     let asked = plainly(commit, language, args);
     through_the_half(view, asking, asked, |store, workplace, ask| {
         deps_of_tree::places_at(
-            repo, store, workplace, commit, language, options, ask, fresh,
+            repo, store, workplace, grammars, commit, language, options, ask, fresh,
         )
     })
 }
