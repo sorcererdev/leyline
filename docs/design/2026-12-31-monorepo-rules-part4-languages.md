@@ -1,6 +1,8 @@
 # Meeting the monorepo's rules, part 4: languages from the core
 
-Status: a draft for the owner's approval, 31 December 2026. Nothing is built.
+Status: approved by the owner, 31 December 2026, with leave to fetch the nine pinned
+grammar sources, to push the work branch (`languages`) and to read its CI runs. Stage
+A's plan is `docs/plans/2026-12-31-monorepo-rules-part4-languages-stage-a.md`.
 
 ## Why
 
