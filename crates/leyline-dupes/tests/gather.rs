@@ -2,7 +2,8 @@
 
 use sorcerer_leyline_dupes::{ALIKE_RUN, GatherError, definitions, join};
 use sorcerer_leyline_history::{Options, Repo, index_history, lineages_at};
-use sorcerer_leyline_lang::{Budget, by_name, for_path, parse_file};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Budget, Grammars, for_path, parse_file};
 use sorcerer_leyline_store::SqliteStore;
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -21,7 +22,7 @@ fn indexed(
     index_history(
         &repo,
         &mut store,
-        &sorcerer_leyline_lang::CompiledIn,
+        testing::grammars(),
         std::slice::from_ref(&head),
         &Options::default(),
     )
@@ -44,7 +45,15 @@ fn definitions_match_the_store() {
     let dir = tempfile::tempdir().unwrap();
     let (repo, store, head) = indexed(&r, &dir);
     let options = Options::default();
-    let defs = definitions(&repo, &store, &head, &options, ALIKE_RUN).unwrap();
+    let defs = definitions(
+        &repo,
+        &store,
+        testing::grammars(),
+        &head,
+        &options,
+        ALIKE_RUN,
+    )
+    .unwrap();
     let stored: Vec<_> = lineages_at(&repo, &store, &head, &options)
         .unwrap()
         .into_iter()
@@ -70,7 +79,7 @@ fn definitions_match_the_store() {
         assert_eq!(d.lines, s.def.end_line - s.def.start_line + 1);
         assert_eq!(d.test, s.path.starts_with("tests/"), "{}", d.address);
         // What the parse adds is the parse's.
-        let lang = by_name(&s.language).unwrap();
+        let lang = testing::ready(&s.language);
         let source = std::fs::read(r.path().join(&s.path)).unwrap();
         let parsed = parse_file(lang, &source, Budget::unlimited()).unwrap();
         let likeness = parsed
@@ -92,7 +101,9 @@ fn definitions_match_the_store() {
 #[test]
 fn a_parse_that_differs_fails_naming_the_file() {
     let source = CLASS.as_bytes();
-    let lang = for_path("src/shop.py").unwrap();
+    let lang = testing::grammars()
+        .ready(for_path("src/shop.py").unwrap())
+        .unwrap();
     let parsed = parse_file(lang, source, Budget::unlimited()).unwrap();
     let all = parsed.defs().defs.clone();
     assert!(join("src/shop.py", &all, &parsed, ALIKE_RUN).is_ok());
@@ -126,7 +137,8 @@ fn a_file_over_its_budget_fails_naming_it() {
         file_budget_seconds: 0.0,
         ..Options::default()
     };
-    let err = definitions(&repo, &store, &head, &spent, ALIKE_RUN).unwrap_err();
+    let err =
+        definitions(&repo, &store, testing::grammars(), &head, &spent, ALIKE_RUN).unwrap_err();
     // The first file in path order, whatever the threads did.
     assert!(
         matches!(&err, GatherError::OverBudget { path } if path == "a.py"),

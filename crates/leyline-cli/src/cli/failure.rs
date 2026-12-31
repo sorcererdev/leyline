@@ -364,7 +364,9 @@ fn not_gathered(failed: &GatherError, budget_seconds: f64) -> Failure {
             path: path.clone(),
             seconds: budget_seconds,
         }),
-        failed @ GatherError::Differs { .. } => Failure::error(failed),
+        failed @ (GatherError::Differs { .. } | GatherError::NoGrammar(_)) => {
+            Failure::error(failed)
+        }
     }
 }
 

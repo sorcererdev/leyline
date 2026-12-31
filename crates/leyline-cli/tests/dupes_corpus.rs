@@ -412,8 +412,15 @@ fn read_project(p: &Project, out: &Path, run: usize) -> Read {
         .unwrap_or_else(|e| p.fail("its store cannot be opened", &e.to_string()));
     // None of the measured trees has a `.leyline/ignore`; the command's default options.
     let options = Options::default();
-    let defs = definitions(&repo, &store, &commit, &options, run)
-        .unwrap_or_else(|e| p.fail("its definitions cannot be read", &e.to_string()));
+    let defs = definitions(
+        &repo,
+        &store,
+        &sorcerer_leyline_lang::CompiledIn,
+        &commit,
+        &options,
+        run,
+    )
+    .unwrap_or_else(|e| p.fail("its definitions cannot be read", &e.to_string()));
     let stored = lineages_at(&repo, &store, &commit, &options)
         .unwrap_or_else(|e| p.fail("its lineages cannot be read", &e.to_string()));
     if stored.len() != defs.len() {

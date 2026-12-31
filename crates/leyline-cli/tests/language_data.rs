@@ -16,7 +16,8 @@ use common::run_in;
 use sorcerer_leyline_dupes::{ALIKE_RUN, Level, Params, definitions_with, report};
 use sorcerer_leyline_history::params::DUPES_MIN_SIZE;
 use sorcerer_leyline_history::{Options, Repo, index_history};
-use sorcerer_leyline_lang::{Language, analyze};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Grammars, Language, NoGrammar, Ready, analyze};
 use sorcerer_leyline_store::{Oid, SqliteStore, Store};
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -30,11 +31,29 @@ const TOTAL: &str = "def total(items):\n    result = 0\n    for item in items:\n
 
 /// The language as it was before its tags query was edited: a function was a `routine`.
 fn old_language() -> &'static Language {
+    old_ready().language()
+}
+
+/// [`old_language`], ready to parse.
+fn old_ready() -> &'static Ready {
     let tags = TAGS.replace("@definition.function", "@definition.routine");
     assert_ne!(tags, TAGS);
-    let grammar = sorcerer_leyline_lang::adapters::testing::ready(NAME);
+    let grammar = testing::ready(NAME);
     let old = sorcerer_leyline_lang::for_test(NAME, grammar, CONFIG, &tags);
-    Box::leak(Box::new(old)).language()
+    Box::leak(Box::new(old))
+}
+
+/// The tests' grammars, with one language made for the test ready as it was made.
+struct WithOld(&'static Ready);
+
+impl Grammars for WithOld {
+    fn ready(&self, language: &'static Language) -> Result<&'static Ready, NoGrammar> {
+        if std::ptr::eq(language, self.0.language()) {
+            Ok(self.0)
+        } else {
+            testing::grammars().ready(language)
+        }
+    }
 }
 
 /// A history of three commits, and every blob in it as (blob id, contents): `total` is
@@ -187,7 +206,8 @@ fn a_store_built_under_the_same_language_data_is_kept() {
 /// copy with one number changed is no copy at the values level.
 #[test]
 fn dupes_runs_for_a_language_with_no_likeness_or_tests_data() {
-    let old = old_language();
+    let old_ready = old_ready();
+    let old = old_ready.language();
     assert!(old.test_paths().is_empty());
     let (r, _, blobs) = history();
     r.write("tests/test_c.py", TOTAL);
@@ -219,6 +239,7 @@ fn dupes_runs_for_a_language_with_no_likeness_or_tests_data() {
     let defs = definitions_with(
         &repo,
         &store,
+        &WithOld(old_ready),
         &head,
         &Options::default(),
         ALIKE_RUN,

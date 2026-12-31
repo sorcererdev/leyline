@@ -112,11 +112,17 @@ where
     S: Store + LineageStore,
 {
     let view = &reading.view;
-    definitions(view.repo, &*reading.store, commit, view.options, ALIKE_RUN).map_err(|failed| {
-        Error::Gather {
-            failed,
-            budget_seconds: view.options.file_budget_seconds,
-        }
+    definitions(
+        view.repo,
+        &*reading.store,
+        view.grammars,
+        commit,
+        view.options,
+        ALIKE_RUN,
+    )
+    .map_err(|failed| Error::Gather {
+        failed,
+        budget_seconds: view.options.file_budget_seconds,
     })
 }
 
