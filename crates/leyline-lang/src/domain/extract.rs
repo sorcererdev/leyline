@@ -3,7 +3,6 @@
 use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
-use std::ops::ControlFlow;
 use std::ops::Range;
 
 use tree_sitter::{
@@ -130,13 +129,7 @@ pub(crate) fn parse(lang: &Language, source: &[u8], budget: Budget) -> Result<Tr
         .set_language(lang.grammar())
         .unwrap_or_else(|e| panic!("{}: grammar does not load: {e}", lang.name));
     let mut input = |at: usize, _| source.get(at..).unwrap_or_default();
-    let mut progress = |_: &ParseState| {
-        if budget.exceeded() {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    };
+    let mut progress = |_: &ParseState| budget.exceeded();
     let options = ParseOptions::new().progress_callback(&mut progress);
     // With a language set, the only way to get no tree is the callback's cancellation.
     parser
@@ -555,12 +548,11 @@ fn candidates<'t>(
     let capture_names = query.capture_names();
     let halted = Cell::new(false);
     let mut progress = |_: &QueryCursorState| {
-        if budget.exceeded() {
+        let over = budget.exceeded();
+        if over {
             halted.set(true);
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
         }
+        over
     };
     let options = QueryCursorOptions::new().progress_callback(&mut progress);
     let mut cursor = QueryCursor::new();
@@ -573,7 +565,7 @@ fn candidates<'t>(
         let mut def = None;
         let mut names = Vec::new();
         let mut unit = Vec::new();
-        for capture in m.captures() {
+        for capture in m.captures {
             match capture_names[capture.index as usize] {
                 "name" => names.push(capture.node),
                 "unit.name" => unit.push(text(source, capture.node)),
@@ -949,7 +941,7 @@ fn lead_with_comments<'t>(
             while k > 0 {
                 scan.meter.tick()?;
                 k -= 1;
-                let Some(comment) = sib.named_child(k as u32) else {
+                let Some(comment) = sib.named_child(k) else {
                     break;
                 };
                 if !leads(comment, top.start_byte()) {

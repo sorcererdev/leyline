@@ -3,7 +3,7 @@ tags.scm, LICENSE-nvim-treesitter, LICENSE-tree-sitter-python
   ea15e113f825e8219918bd155ea30e1372ee0e2f
 
 Grammar: tree-sitter-python 0.25.0, revision 293fdc02038ee2bf0e2e206711b69c90ac0d413f
-Crate used: tree-sitter-python 0.25.0 with tree-sitter 0.27 (loads without pinning)
+Crate used: tree-sitter-python 0.25.0 with tree-sitter 0.25 (loads without pinning)
 
 Known formatter differences (ruff 0.15.4) that the rules leave, because removing them
 would risk hashing two definitions that could behave differently the same:

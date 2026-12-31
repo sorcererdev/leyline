@@ -4,7 +4,7 @@ language.toml, tags.scm
 Grammar: tree-sitter-md 0.5.4 (https://github.com/tree-sitter-grammars/tree-sitter-markdown),
   licence MIT, its block grammar (LANGUAGE); the inline grammar (INLINE_LANGUAGE) is
   not used. No file of it is copied into this directory.
-Crate used: tree-sitter-md 0.5.4 with tree-sitter 0.27 (loads without pinning).
+Crate used: tree-sitter-md 0.5.4 with tree-sitter 0.25 (loads without pinning).
 
 A Markdown file's definitions are its sections (no likeness.toml or tests.toml: prose
 has no literals to compare and no test code). The grammar's `section` is a heading and

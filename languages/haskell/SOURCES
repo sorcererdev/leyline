@@ -10,7 +10,7 @@ tags.scm
   locks, sha256 977c51e504548cba13fc27cb5a2edab2124cf6716a1934915d07ab99523b05a4).
 
 Grammar: tree-sitter-haskell 0.24.1, revision 97288e585b0bd44199720280d067fa35bacd81ff
-Crate used: tree-sitter-haskell 0.24.1 with tree-sitter 0.27 (loads without pinning).
+Crate used: tree-sitter-haskell 0.24.1 with tree-sitter 0.25 (loads without pinning).
   A spike parsed all 230 Haskell files of Olifant with it: 0 of 6951 declarations
   had a parse error. Olifant itself uses 0.23.1; the node kinds in language.toml are
   those of 0.24.1.

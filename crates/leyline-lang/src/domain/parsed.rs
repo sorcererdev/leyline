@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use std::cell::Cell;
-use std::ops::ControlFlow;
 
 use tree_sitter::{
     Node, QueryCursor, QueryCursorOptions, QueryCursorState, StreamingIterator, Tree,
@@ -401,12 +400,11 @@ impl<'s> ParsedFile<'s> {
         Meter::new(budget).check()?;
         let halted = Cell::new(false);
         let mut progress = |_: &QueryCursorState| {
-            if budget.exceeded() {
+            let over = budget.exceeded();
+            if over {
                 halted.set(true);
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
             }
+            over
         };
         let options = QueryCursorOptions::new().progress_callback(&mut progress);
         let mut cursor = QueryCursor::new();
@@ -423,7 +421,7 @@ impl<'s> ParsedFile<'s> {
             if halted.get() {
                 break;
             }
-            for c in m.captures() {
+            for c in m.captures {
                 if let Some(i) = wanted[c.index as usize] {
                     found[i].push(c.node.byte_range());
                 }
