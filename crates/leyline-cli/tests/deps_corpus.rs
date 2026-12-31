@@ -237,7 +237,7 @@ fn mj_default(repo: &Path, args: &[&str]) -> Vec<u8> {
 }
 
 fn mj_at(repo: &Path, store: Option<&Path>, args: &[&str]) -> Vec<u8> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
+    let mut command = crate::common::leyline_program();
     command
         .env("LEYLINE_HOME", common::corpora::corpus_home())
         .arg("-C")

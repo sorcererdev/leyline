@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use assert_cmd::Command;
 use common::{
     History, NO_INDEXER, PY_FIRST, PY_GONE, PY_KEEP, PY_NEW, PY_SECOND, RS_ONE, RS_THREE, RS_TWO,
     Reply, Watching, after_progress, history, run_in, run_in_within, watch, watch_with,
@@ -411,8 +410,7 @@ fn outside_a_repository_it_fails_as_city_does() {
     let dir = tempfile::tempdir().unwrap();
     let home = common::empty_home();
     let run = |args: &[&str]| {
-        let out = Command::cargo_bin("leyline")
-            .unwrap()
+        let out = crate::common::leyline_command()
             .env("LEYLINE_HOME", home.path())
             .timeout(QUICK)
             .arg("-C")
@@ -446,8 +444,7 @@ fn an_interrupt_ends_it() {
 /// expecting success: stdout.
 fn city_at(dir: &Path, store: &Path, args: &[&str]) -> String {
     let home = common::empty_home();
-    let out = Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home.path())
         .timeout(QUICK)

@@ -52,7 +52,7 @@ const NO_INDEXER: &str = "/nonexistent/leyline-tests/scip-python";
 /// The returned dir holds the store.
 fn run(r: &TestRepo, args: &[&str]) -> (Command, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", dir.path().join("home"))
         .arg("-C")
@@ -231,8 +231,7 @@ fn output_is_byte_identical_across_runs_and_thread_counts() {
 fn the_store_defaults_to_the_git_common_dir() {
     let (r, _) = shop_repo();
     let home = common::empty_home();
-    Command::cargo_bin("leyline")
-        .unwrap()
+    crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(r.path())
@@ -248,8 +247,7 @@ fn store_flag_moves_the_store() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("s.db");
     let home = common::empty_home();
-    Command::cargo_bin("leyline")
-        .unwrap()
+    crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(r.path())
@@ -340,7 +338,7 @@ fn show_json_carries_the_normalised_text() {
 fn outside_a_repository_exits_1() {
     let dir = tempfile::tempdir().unwrap();
     let home = common::empty_home();
-    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     let out = cmd
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
@@ -387,8 +385,7 @@ fn works_from_a_linked_worktree() {
         wt.to_str().unwrap(),
     ]);
     let home = common::empty_home();
-    let out = Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(&wt)
@@ -439,8 +436,7 @@ fn a_repository_that_cannot_be_opened_names_the_git_error() {
         return;
     }
     let home = common::empty_home();
-    let out = Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(dir.path())
@@ -588,8 +584,7 @@ fn show_exact_address_beats_a_name() {
 /// code, stdout, stderr).
 fn run_in(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
     let store = tempfile::tempdir().unwrap();
-    let out = Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", store.path().join("home"))
         .arg("-C")
@@ -738,7 +733,7 @@ fn a_stdout_that_cannot_be_written_is_an_error() {
         );
         return;
     };
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leyline"))
+    let out = crate::common::leyline_program()
         .env("LEYLINE_HOME", dir.path().join("home"))
         .arg("-C")
         .arg(r.path())
@@ -769,7 +764,7 @@ fn a_closed_pipe_on_stdout_is_a_quiet_exit() {
     r.write("many.py", body);
     r.commit("many");
     let dir = tempfile::tempdir().unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_leyline"))
+    let mut child = crate::common::leyline_program()
         .env("LEYLINE_HOME", dir.path().join("home"))
         .arg("-C")
         .arg(r.path())
@@ -1346,8 +1341,7 @@ fn nothing_is_kept_under_the_old_name() {
     let planted = r.path().join(".git/montjoie/store.db");
     std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
     std::fs::write(&planted, b"junk, not a store").unwrap();
-    Command::cargo_bin("leyline")
-        .unwrap()
+    crate::common::leyline_command()
         .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
@@ -1359,8 +1353,7 @@ fn nothing_is_kept_under_the_old_name() {
     assert_eq!(std::fs::read(&planted).unwrap(), b"junk, not a store");
 
     let fresh = two_file_repo();
-    Command::cargo_bin("leyline")
-        .unwrap()
+    crate::common::leyline_command()
         .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
@@ -1379,7 +1372,7 @@ fn doctor_setup_folder(r: &TestRepo, old: Option<&Path>, new: Option<&Path>) -> 
     // of the run's own, so that the machine's are never looked in.
     let fake_home = tempfile::tempdir().unwrap();
     let empty_path = tempfile::tempdir().unwrap();
-    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env_remove("LEYLINE_NODE")
         .env_remove("LEYLINE_NPM")

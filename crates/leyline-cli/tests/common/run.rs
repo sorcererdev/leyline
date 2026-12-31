@@ -20,7 +20,7 @@ pub const NO_INDEXER: &str = "/nonexistent/leyline-tests/scip-python";
 /// The binary, with `LEYLINE_SCIP_PYTHON` set to [`NO_INDEXER`] and `LEYLINE_HOME` set
 /// to `home`, so that no copy of an indexer installed on the machine is ever found.
 fn leyline(home: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home);
     cmd

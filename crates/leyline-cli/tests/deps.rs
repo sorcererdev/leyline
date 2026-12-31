@@ -1588,7 +1588,7 @@ fn assert_doctor_with_an_unexecutable_copy(h: &History, p: &Places, copy: &Path)
 
 // No folder can be told: there is no copy to report.
 fn assert_doctor_with_no_folder_to_look_in(h: &History, p: &Places) {
-    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     // Neither the user's home nor any variable a cache folder is read from.
     for (home, _) in testing::user_home_vars(Path::new("")) {
         cmd.env_remove(home);
@@ -1863,7 +1863,7 @@ fn doctor_names_a_foreign_database() {
 fn doctor_outside_a_repository_fails() {
     let dir = tempfile::tempdir().unwrap();
     let home = common::empty_home();
-    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
@@ -2955,7 +2955,7 @@ mod a_signal_during_a_run {
     /// `leyline -C <repo> --store <store> diff HEAD~1 HEAD --json` with `program` the
     /// indexer.
     fn diff(h: &History, program: &Path, home: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
+        let mut command = crate::common::leyline_program();
         command
             .env("LEYLINE_HOME", home)
             .envs(indexer_env(h, program));
@@ -3086,7 +3086,7 @@ mod a_signal_during_a_run {
         std::fs::create_dir_all(&path).unwrap();
         let installer = starting_a_child(&tools, "installer");
         let node = helper_program(&tools);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
+        let mut command = crate::common::leyline_program();
         command
             .env_remove("LEYLINE_SCIP_PYTHON")
             .env("LEYLINE_HOME", &home)

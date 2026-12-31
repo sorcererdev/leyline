@@ -14,7 +14,6 @@ use sorcerer_leyline_history::{
 use sorcerer_leyline_store::{SqliteDepsStore, SqliteStore};
 
 use crate::adapters::found_indexers::FoundIndexers;
-use crate::adapters::process_environment::ProcessEnvironment;
 use crate::adapters::sqlite_deps_file::SqliteDepsFile;
 use crate::adapters::stderr_notes::StderrNotes;
 use crate::adapters::watch_notes::WatchNotes;
@@ -22,7 +21,6 @@ use crate::domain::folder_keys::{FolderKeys, WORKTREE};
 use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;
 use crate::ports::asking::Asking;
-use crate::ports::environment::Environment;
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
 
@@ -129,16 +127,31 @@ pub(crate) type GrammarsInForce = sorcerer_leyline_lang::CoreGrammars;
 /// at the first file of its language.
 fn grammars_in_force() -> &'static GrammarsInForce {
     static GRAMMARS: OnceLock<GrammarsInForce> = OnceLock::new();
-    GRAMMARS.get_or_init(|| {
-        GrammarsInForce::from_environment(
-            &|name: &str| ProcessEnvironment.var(name),
-            Box::new(fetching_note),
-        )
-    })
+    GRAMMARS.get_or_init(made_from_the_environment)
+}
+
+/// The program's grammars, as the process's variables say.
+#[cfg(not(test))]
+fn made_from_the_environment() -> GrammarsInForce {
+    use crate::adapters::process_environment::ProcessEnvironment;
+    use crate::ports::environment::Environment;
+    GrammarsInForce::from_environment(
+        &|name: &str| ProcessEnvironment.var(name),
+        Box::new(fetching_note),
+    )
+}
+
+/// The unit tests' grammars: the tests' folder alone, whatever the variables say, so
+/// that no unit test, however it is run, fetches a grammar. Without the folder, a test
+/// that parses panics, naming the script that builds it.
+#[cfg(test)]
+fn made_from_the_environment() -> GrammarsInForce {
+    GrammarsInForce::in_folder(sorcerer_leyline_lang::adapters::testing::grammars_folder())
 }
 
 /// The line said on stderr before the core fetches a grammar, so that a first run that
 /// waits says why.
+#[cfg(not(test))]
 fn fetching_note(language: &str) {
     eprintln!("leyline: fetching the {language} grammar (first use on this machine)");
 }

@@ -748,7 +748,7 @@ struct Ran {
 /// `leyline -C <repo> --store <store> <args>` with this process's environment (the
 /// indexer included).
 fn leyline(repo: &Path, store: &Path, args: &[&str]) -> Ran {
-    let out = isolated(&mut Command::new(env!("CARGO_BIN_EXE_leyline")))
+    let out = isolated(&mut crate::common::leyline_program())
         .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)

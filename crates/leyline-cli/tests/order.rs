@@ -3443,8 +3443,7 @@ fn ask_ending(r: &TestRepo, args: &[&str], code: i32) -> (Out, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let path = tempfile::tempdir().unwrap();
-    let out = assert_cmd::Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_NODE")
@@ -3602,7 +3601,7 @@ fn city_watch_whose_address_cannot_be_written_fails_and_ends() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let path = tempfile::tempdir().unwrap();
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+    let mut child = crate::common::leyline_program()
         .env("LEYLINE_HOME", home.path())
         .env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_NODE")
@@ -4182,7 +4181,7 @@ fn doctor_with_a_copy_that_cannot_be_run_says_it_is_not_installed() {
 /// neither the user's home nor any variable a cache folder is read from is set. The
 /// helper is named by its variable, and `PATH` is the folder of stand-ins.
 fn doctor_without_a_home(h: &History, m: &Machine, json: bool) -> Out {
-    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     for (home, _) in sorcerer_leyline_platform::testing::user_home_vars(Path::new("")) {
         cmd.env_remove(home);
     }
@@ -4315,7 +4314,7 @@ fn doctor_outside_a_repository_fails_naming_the_folder() {
     let m = Machine::new();
     let outside = tempfile::tempdir().unwrap();
     for json in [false, true] {
-        let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+        let mut cmd = crate::common::leyline_command();
         cmd.env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
             .env("LEYLINE_HOME", &m.home)
             .env("PATH", &m.bin)
@@ -4454,7 +4453,7 @@ fn setup_whose_reader_is_gone_installs_and_ends_as_a_failed_write_ends() {
     let path = tempfile::tempdir().unwrap();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+    let mut child = crate::common::leyline_program()
         .env_remove("LEYLINE_SCIP_PYTHON")
         .env("LEYLINE_HOME", &m.home)
         .env("PATH", path.path())
@@ -4506,7 +4505,7 @@ fn defs_whose_reader_is_gone_indexes_and_ends_as_a_failed_write_ends() {
     let path = tempfile::tempdir().unwrap();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+    let mut child = crate::common::leyline_program()
         .env("LEYLINE_HOME", home.path())
         .env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_NODE")

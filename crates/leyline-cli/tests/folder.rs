@@ -70,7 +70,7 @@ impl World {
     }
 
     fn command_in(&self, dir: &Path, store: &Path, env: &[(&str, OsString)]) -> Command {
-        let mut cmd = Command::cargo_bin("leyline").unwrap();
+        let mut cmd = crate::common::leyline_command();
         let home = home();
         cmd.env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
             .env("LEYLINE_HOME", self.dir.path().join("home"))

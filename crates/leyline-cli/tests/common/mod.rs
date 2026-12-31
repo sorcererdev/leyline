@@ -10,6 +10,7 @@ mod diff_json;
 mod guessed_class;
 mod history;
 mod isolation;
+mod program;
 mod run;
 mod rust_history;
 mod stand_ins;
@@ -27,6 +28,8 @@ pub use guessed_class::*;
 pub use history::*;
 #[allow(unused_imports)]
 pub use isolation::*;
+#[allow(unused_imports)]
+pub use program::*;
 #[allow(unused_imports)]
 pub use run::*;
 #[allow(unused_imports)]

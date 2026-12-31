@@ -71,7 +71,7 @@ pub fn watch_env(h: &History, args: &[&str], env: &[(&str, OsString)]) -> Watchi
 /// of the repository, or with the store elsewhere.
 pub fn watch_with(dir: &Path, store: &Path, args: &[&str], env: &[(&str, OsString)]) -> Watching {
     start(
-        Command::new(env!("CARGO_BIN_EXE_leyline")),
+        crate::common::leyline_program(),
         dir,
         store,
         args,
@@ -84,7 +84,7 @@ pub fn watch_with(dir: &Path, store: &Path, args: &[&str], env: &[(&str, OsStrin
 /// later write of the command to stderr fails.
 pub fn watch_stderr_closed(h: &History, args: &[&str]) -> Watching {
     start(
-        Command::new(env!("CARGO_BIN_EXE_leyline")),
+        crate::common::leyline_program(),
         h.r.path(),
         &h.store(),
         args,
@@ -106,7 +106,7 @@ enum Stderr {
 /// own limit is left as it is. `None`, and nothing started, where a process has no such
 /// limit to lower ([`testing::limit_open_files`]).
 pub fn watch_with_open_files(h: &History, args: &[&str], open_files: u64) -> Option<Watching> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
+    let mut cmd = crate::common::leyline_program();
     if !testing::limit_open_files(&mut cmd, open_files) {
         return None;
     }

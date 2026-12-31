@@ -131,7 +131,7 @@ impl Work {
     /// What `leyline city --json <args>` prints for the clone, on the other store; it
     /// must succeed.
     fn city(&self, args: &[&str], indexer: Option<&OsStr>) -> String {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
+        let mut cmd = crate::common::leyline_program();
         for (name, value) in self.env(indexer) {
             cmd.env(name, value);
         }

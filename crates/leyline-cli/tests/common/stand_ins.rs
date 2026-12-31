@@ -3,7 +3,6 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use assert_cmd::Command;
 use sorcerer_leyline_platform::{files, testing};
 use sorcerer_leyline_testkit::{StandIn, helper_program};
 
@@ -108,7 +107,7 @@ pub fn run_setup(
     let path = tempfile::tempdir().unwrap();
     let helpers = tempfile::tempdir().unwrap();
     let node = helper_program(helpers.path());
-    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     cmd.env_remove("LEYLINE_SCIP_PYTHON")
         .env("LEYLINE_HOME", home)
         .env("PATH", path.path())
