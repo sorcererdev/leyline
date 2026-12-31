@@ -7,7 +7,7 @@ pub mod budget;
 pub mod domain;
 pub mod ports;
 
-pub use adapters::compiled_in::CompiledIn;
+pub use adapters::core_grammars::{CoreGrammars, GrammarState};
 pub use budget::{Budget, OverBudget};
 pub use domain::address::{address, parse_address};
 pub use domain::config::{

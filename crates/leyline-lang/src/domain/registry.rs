@@ -23,11 +23,6 @@ pub struct Language {
     tags_scm: String,
     /// The text of `likeness.toml`, if the language has one.
     likeness_toml: Option<String>,
-    /// For a language made by [`for_test`] or [`Ready::with_likeness`], the language
-    /// ready that was made with it, so that code which takes it as data and then parses
-    /// with it parses with that one. Empty for a registered language.
-    #[cfg(not(feature = "strict"))]
-    made_for_test: OnceLock<&'static Ready>,
 }
 
 impl Language {
@@ -91,31 +86,11 @@ impl Language {
             test_paths: self.test_paths.clone(),
             tags_scm: self.tags_scm.clone(),
             likeness_toml: Some(likeness_toml.to_string()),
-            #[cfg(not(feature = "strict"))]
-            made_for_test: OnceLock::new(),
         }
-    }
-
-    /// The language ready that was made with this language by [`for_test`] or
-    /// [`Ready::with_likeness`]; None for a registered language.
-    #[cfg(not(feature = "strict"))]
-    pub(crate) fn made_for_test(&self) -> Option<&'static Ready> {
-        self.made_for_test.get().copied()
-    }
-
-    /// Records the language ready made with this language, once.
-    #[cfg(not(feature = "strict"))]
-    pub(crate) fn link_made_for_test(&self, ready: &'static Ready) {
-        assert!(
-            self.made_for_test.set(ready).is_ok(),
-            "{}: a language made for a test is made ready once",
-            self.name
-        );
     }
 }
 
 struct Entry {
-    grammar: fn() -> tree_sitter::Language,
     config_toml: &'static str,
     tags_scm: &'static str,
     deps_toml: Option<&'static str>,
@@ -129,7 +104,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "haskell",
         Entry {
-            grammar: || tree_sitter_haskell::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/haskell/language.toml"),
             tags_scm: include_str!("../../../../languages/haskell/tags.scm"),
             deps_toml: None,
@@ -142,7 +116,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "javascript",
         Entry {
-            grammar: || tree_sitter_javascript::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/javascript/language.toml"),
             tags_scm: include_str!("../../../../languages/javascript/tags.scm"),
             deps_toml: None,
@@ -157,7 +130,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "json",
         Entry {
-            grammar: || tree_sitter_json::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/json/language.toml"),
             tags_scm: include_str!("../../../../languages/json/tags.scm"),
             deps_toml: None,
@@ -172,7 +144,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "markdown",
         Entry {
-            grammar: || tree_sitter_md::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/markdown/language.toml"),
             tags_scm: include_str!("../../../../languages/markdown/tags.scm"),
             deps_toml: None,
@@ -185,7 +156,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "python",
         Entry {
-            grammar: || tree_sitter_python::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/python/language.toml"),
             tags_scm: include_str!("../../../../languages/python/tags.scm"),
             deps_toml: Some(include_str!("../../../../languages/python/deps.toml")),
@@ -207,7 +177,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "rust",
         Entry {
-            grammar: || tree_sitter_rust::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/rust/language.toml"),
             tags_scm: include_str!("../../../../languages/rust/tags.scm"),
             deps_toml: None,
@@ -220,7 +189,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "toml",
         Entry {
-            grammar: || tree_sitter_toml_ng::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/toml/language.toml"),
             tags_scm: include_str!("../../../../languages/toml/tags.scm"),
             deps_toml: None,
@@ -235,7 +203,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "tsx",
         Entry {
-            grammar: || tree_sitter_typescript::LANGUAGE_TSX.into(),
             config_toml: include_str!("../../../../languages/tsx/language.toml"),
             tags_scm: include_str!("../../../../languages/typescript/tags.scm"),
             deps_toml: None,
@@ -250,7 +217,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "typescript",
         Entry {
-            grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             config_toml: include_str!("../../../../languages/typescript/language.toml"),
             tags_scm: include_str!("../../../../languages/typescript/tags.scm"),
             deps_toml: None,
@@ -263,15 +229,6 @@ const ENTRIES: &[(&str, Entry)] = &[
         },
     ),
 ];
-
-/// The grammar compiled into the program for the registered language `name`, if any:
-/// what the compiled-in adapter makes a language ready with.
-pub(crate) fn compiled_grammar(name: &str) -> Option<tree_sitter::Language> {
-    ENTRIES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, e)| (e.grammar)())
-}
 
 /// The data files of one language, as they were read.
 struct Files<'a> {
@@ -335,8 +292,6 @@ fn build(name: &'static str, files: Files) -> Language {
         test_paths,
         tags_scm: tags_scm.to_string(),
         likeness_toml: likeness_toml.map(str::to_string),
-        #[cfg(not(feature = "strict"))]
-        made_for_test: OnceLock::new(),
     }
 }
 

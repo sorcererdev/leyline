@@ -14,6 +14,7 @@ use sorcerer_leyline_history::{
 use sorcerer_leyline_store::{SqliteDepsStore, SqliteStore};
 
 use crate::adapters::found_indexers::FoundIndexers;
+use crate::adapters::process_environment::ProcessEnvironment;
 use crate::adapters::sqlite_deps_file::SqliteDepsFile;
 use crate::adapters::stderr_notes::StderrNotes;
 use crate::adapters::watch_notes::WatchNotes;
@@ -21,6 +22,7 @@ use crate::domain::folder_keys::{FolderKeys, WORKTREE};
 use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;
 use crate::ports::asking::Asking;
+use crate::ports::environment::Environment;
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
 
@@ -115,16 +117,30 @@ pub(crate) struct GlobalOptions {
     pub(crate) file_budget: f64,
 }
 
-/// The grammars the program parses with.
-pub(crate) type GrammarsInForce = sorcerer_leyline_lang::CompiledIn;
+/// The grammars the program parses with: the core's, from the folder `LEYLINE_GRAMMARS`
+/// names, else from the user's cache, fetched into it on first use.
+pub(crate) type GrammarsInForce = sorcerer_leyline_lang::CoreGrammars;
 
-/// The one grammars value of the process: made at the first need, kept for the life of
-/// the process, and lent from here to every use case and adapter that parses, the
-/// threads of `city --watch` among them. Each `Env` holds it, so each command, and each
-/// answer of `city --watch`, parses with the same one, and a language is made ready once.
+/// The one grammars value of the process: made at the first need from the process's
+/// variables, kept for the life of the process, and lent from here to every use case and
+/// adapter that parses, the threads of `city --watch` among them. Each `Env` holds it, so
+/// each command, and each answer of `city --watch`, parses with the same one, and a
+/// language is made ready once. Making it cannot fail and loads nothing: a grammar is had
+/// at the first file of its language.
 fn grammars_in_force() -> &'static GrammarsInForce {
     static GRAMMARS: OnceLock<GrammarsInForce> = OnceLock::new();
-    GRAMMARS.get_or_init(|| GrammarsInForce {})
+    GRAMMARS.get_or_init(|| {
+        GrammarsInForce::from_environment(
+            &|name: &str| ProcessEnvironment.var(name),
+            Box::new(fetching_note),
+        )
+    })
+}
+
+/// The line said on stderr before the core fetches a grammar, so that a first run that
+/// waits says why.
+fn fetching_note(language: &str) {
+    eprintln!("leyline: fetching the {language} grammar (first use on this machine)");
 }
 
 /// Where a command runs and what it reads with: the repository, the indexing options,

@@ -1,15 +1,40 @@
-//! For tests, in this crate and the others: the grammars, and a registered language
-//! ready by its name.
+//! For tests, in this crate and the others: the grammars, the folder they are loaded
+//! from, and a registered language ready by its name.
 
-use crate::adapters::compiled_in::CompiledIn;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use crate::adapters::core_grammars::CoreGrammars;
 use crate::domain::ready::Ready;
 use crate::domain::registry::by_name;
 use crate::ports::grammars::Grammars;
 
-/// The grammars the tests parse with.
-pub fn grammars() -> &'static impl Grammars {
-    static GRAMMARS: CompiledIn = CompiledIn;
-    &GRAMMARS
+/// The folder `LEYLINE_GRAMMARS` names, where `scripts/test-grammars.sh` built the
+/// grammars the tests load. Panics, naming the script, when the variable is not set or
+/// the folder is not there.
+pub fn grammars_folder() -> PathBuf {
+    let dir = std::env::var_os("LEYLINE_GRAMMARS")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            panic!(
+                "LEYLINE_GRAMMARS is not set: it names the folder of the tests' grammars, \
+                 which scripts/test-grammars.sh builds"
+            )
+        });
+    assert!(
+        dir.is_dir(),
+        "{} is not there: scripts/test-grammars.sh builds the tests' grammars into it",
+        dir.display()
+    );
+    dir
+}
+
+/// The grammars the tests parse with: those in [`grammars_folder`], one value for the
+/// process. Nothing is fetched.
+pub fn grammars() -> &'static CoreGrammars {
+    static GRAMMARS: OnceLock<CoreGrammars> = OnceLock::new();
+    GRAMMARS.get_or_init(|| CoreGrammars::in_folder(grammars_folder()))
 }
 
 /// The registered language `name`, ready to parse. Panics on a name that is not

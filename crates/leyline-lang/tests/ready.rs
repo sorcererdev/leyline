@@ -115,39 +115,3 @@ fn the_fingerprint_is_the_one_it_was() {
         .collect();
     assert_eq!(got, expected);
 }
-
-/// While crates not yet moved take a language ready as its data and then parse with it,
-/// a language made for a test parses as itself, however many times it is turned from
-/// data to ready and back: never as the registered language of the same name.
-#[cfg(not(feature = "strict"))]
-#[test]
-fn a_test_language_taken_as_data_parses_as_itself() {
-    const CONFIG: &str = include_str!("../../../languages/python/language.toml");
-    const TAGS: &str = include_str!("../../../languages/python/tags.scm");
-    let source = b"def total(items):\n    return 0\n";
-    let tags = TAGS.replace("@definition.function", "@definition.routine");
-    let made = sorcerer_leyline_lang::for_test("python", testing::ready("python"), CONFIG, &tags);
-    let kind = |ready: &Ready| {
-        let defs = analyze(ready, source).defs;
-        let total = defs.iter().find(|d| d.name == "total").unwrap();
-        total.kind.clone()
-    };
-    assert_eq!(kind(&made), "routine");
-    let data: &Language = made.language();
-    let back: &Ready = data;
-    assert_eq!(kind(back), "routine");
-    let data_again: &Language = back.language();
-    let back_again: &Ready = data_again;
-    assert_eq!(kind(back_again), "routine");
-    let before = made.queries_compiled();
-    let parsed = sorcerer_leyline_lang::parse_file(
-        back_again,
-        source,
-        sorcerer_leyline_lang::Budget::unlimited(),
-    )
-    .unwrap();
-    parsed.captured("(identifier) @name", "name").unwrap();
-    assert_eq!(made.queries_compiled(), before + 1, "one cache of queries");
-    let registered: &Ready = by_name("python").unwrap();
-    assert_eq!(kind(registered), "function");
-}

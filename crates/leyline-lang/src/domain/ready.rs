@@ -10,14 +10,20 @@ use crate::domain::config::LikenessConfig;
 use crate::domain::registry::Language;
 use crate::domain::rules::check_config;
 
-/// A language with its grammar: what parsing a file of it needs. Its data is had through
-/// [`Ready::language`].
-// When the grammar crates go, `Ready` derefs to its `Language`.
+/// A language with its grammar: what parsing a file of it needs. It derefs to its data,
+/// which [`Ready::language`] also gives, for as long as the process runs.
 pub struct Ready {
     language: &'static Language,
-    /// What is made from the data and the grammar; shared by the copies a language made
-    /// for a test is linked with (see [`Ready::unregistered`]).
-    compiled: Arc<Compiled>,
+    /// What is made from the data and the grammar.
+    compiled: Compiled,
+}
+
+impl std::ops::Deref for Ready {
+    type Target = Language;
+
+    fn deref(&self) -> &Language {
+        self.language
+    }
 }
 
 /// What is compiled from a language's data for its grammar.
@@ -60,29 +66,14 @@ impl Ready {
             queries: Mutex::new(Vec::new()),
             count: AtomicUsize::new(0),
         };
-        Ready {
-            language,
-            compiled: Arc::new(compiled),
-        }
+        Ready { language, compiled }
     }
 
     /// `language`, registered nowhere, made ready with `grammar`: for tests. The
-    /// language is kept for the process. While a language can still be turned back into
-    /// a language ready, the language is linked to a copy of the answer that shares all
-    /// of it, so that code which takes the answer as data and then parses parses with
-    /// this one, never with a registered language of the same name.
+    /// language is kept for the process.
     pub(crate) fn unregistered(language: Language, grammar: tree_sitter::Language) -> Ready {
         let language: &'static Language = Box::leak(Box::new(language));
-        let ready = Ready::make(language, grammar);
-        #[cfg(not(feature = "strict"))]
-        {
-            let copy = Ready {
-                language,
-                compiled: Arc::clone(&ready.compiled),
-            };
-            language.link_made_for_test(Box::leak(Box::new(copy)));
-        }
-        ready
+        Ready::make(language, grammar)
     }
 
     /// For tests of the generic machinery: this language with the given
@@ -199,22 +190,5 @@ mod tests {
     fn a_likeness_file_that_names_no_node_kind_names_its_file() {
         let made = for_test("synthetic", testing::ready(TEST_GRAMMAR), CONFIG, TAGS);
         let _ = made.with_likeness("[[literals]]\nnode = 'strin'\n");
-    }
-
-    /// A language made for a test, taken as data and turned back, is the same language
-    /// ready: its compiled parts are those it was made with.
-    #[cfg(not(feature = "strict"))]
-    #[test]
-    fn a_language_made_for_a_test_turns_back_into_itself() {
-        let made = for_test("synthetic", testing::ready(TEST_GRAMMAR), CONFIG, TAGS);
-        let data: &crate::Language = made.language();
-        let back: &super::Ready = data;
-        assert!(std::sync::Arc::ptr_eq(&made.compiled, &back.compiled));
-        assert!(std::ptr::eq(made.language, back.language));
-        let registered = testing::ready(TEST_GRAMMAR);
-        assert!(!std::sync::Arc::ptr_eq(
-            &made.compiled,
-            &registered.compiled
-        ));
     }
 }
