@@ -1,0 +1,4 @@
+# Where the tests find the grammars `scripts/test-grammars.sh` builds. A variable already
+# set wins over this value.
+[env]
+LEYLINE_GRAMMARS = { value = "target/test-grammars", relative = true }

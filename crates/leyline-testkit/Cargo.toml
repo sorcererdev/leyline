@@ -15,7 +15,16 @@ name = "leyline-stand-in"
 path = "src/bin/leyline-stand-in.rs"
 test = false
 
+# The program that builds the tests' grammars (`scripts/test-grammars.sh`). It asks the
+# core to fetch and compile each of Leyline's languages' grammars, so it needs the core.
+[[bin]]
+name = "leyline-test-grammars"
+path = "src/bin/leyline-test-grammars.rs"
+test = false
+
 [dependencies]
+sorcerer-core = "=0.17.1"
+sorcerer-leyline-lang = { path = "../leyline-lang" }
 tempfile = "3"
 
 [dev-dependencies]

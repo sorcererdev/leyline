@@ -2,6 +2,7 @@ language.toml, tags.scm
   Leyline's own. The grammar's highlights and injections queries are not used.
 
 Grammar: tree-sitter-md 0.5.4 (https://github.com/tree-sitter-grammars/tree-sitter-markdown),
+  revision 41ff24a6c775492c543b09228aeb98d1cd2b3a0f,
   licence MIT, its block grammar (LANGUAGE); the inline grammar (INLINE_LANGUAGE) is
   not used. No file of it is copied into this directory.
 Crate used: tree-sitter-md 0.5.4 with tree-sitter 0.25 (loads without pinning).

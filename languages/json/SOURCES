@@ -2,6 +2,7 @@ language.toml, tags.scm
   Leyline's own. The grammar ships no tags query.
 
 Grammar: tree-sitter-json 0.24.8 (https://github.com/tree-sitter/tree-sitter-json),
+  revision ee35a6ebefcef0c5c416c0d1ccec7370cfca5a24,
   licence MIT. No file of it is copied into this directory.
 Crate used: tree-sitter-json 0.24.8 with tree-sitter 0.25 (loads without pinning).
 
