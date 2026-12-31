@@ -415,7 +415,7 @@ fn read_project(p: &Project, out: &Path, run: usize) -> Read {
     let defs = definitions(
         &repo,
         &store,
-        &sorcerer_leyline_lang::CompiledIn,
+        sorcerer_leyline_lang::adapters::testing::grammars(),
         &commit,
         &options,
         run,

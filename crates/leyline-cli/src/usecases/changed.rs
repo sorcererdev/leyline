@@ -11,6 +11,7 @@ use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::diff::semantic_diff;
 use sorcerer_leyline_history::usecases::syntactic::{defs_at, language_files};
 use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -38,14 +39,15 @@ type ByAddress<'d> = BTreeMap<String, (&'d str, &'d str)>;
 /// files of each (a path under which no file is read at either fails, exit 2), then the
 /// semantic diff from one to the other and the definitions of each, and keeps the items
 /// of the diff under the path, by address.
-pub(crate) fn changed<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn changed<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     request: &Request,
 ) -> Result<Changed, Error>
 where
     R: Repository,
     S: Store + LineageStore,
     N: Notes,
+    G: Grammars,
 {
     let (from, to) = (&request.from.commit, &request.to.commit);
     index_revs(reading, &[from.clone(), to.clone()])?;
@@ -88,8 +90,8 @@ struct FilesRead {
 
 /// The language files of both revisions, counted under the path; fails when a path is
 /// asked under which no file is read at either.
-fn files_read<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn files_read<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     request: &Request,
 ) -> Result<FilesRead, Error> {
     let files_a = language_files(view.repo, &request.from.commit, view.options)?;

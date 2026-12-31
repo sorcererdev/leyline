@@ -18,7 +18,7 @@ use sorcerer_leyline_history::{
     BlobId, Change, CommitId, CommitInfo, Error, Folder, HistorySummary, IgnoreSet, IndexSummary,
     Repo, TreeListing,
 };
-use sorcerer_leyline_lang::Language;
+use sorcerer_leyline_lang::{Grammars, Language, NoGrammar, Ready};
 use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -96,6 +96,37 @@ impl Notes for Heard {
     }
 }
 
+/// Grammars that hand every ask on to the tests' grammars and keep the name of each
+/// language asked, in the order asked.
+#[derive(Default)]
+pub(crate) struct CountingGrammars(Mutex<Vec<&'static str>>);
+
+impl CountingGrammars {
+    /// The name of each language asked so far, in order.
+    pub(crate) fn asked(&self) -> Vec<&'static str> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Grammars for CountingGrammars {
+    fn ready(&self, language: &'static Language) -> Result<&'static Ready, NoGrammar> {
+        self.0.lock().unwrap().push(language.name);
+        sorcerer_leyline_lang::adapters::testing::grammars().ready(language)
+    }
+}
+
+/// Grammars that can have none: every ask is refused, "refused for the test".
+pub(crate) struct RefusingGrammars;
+
+impl Grammars for RefusingGrammars {
+    fn ready(&self, language: &'static Language) -> Result<&'static Ready, NoGrammar> {
+        Err(NoGrammar {
+            language: language.name,
+            why: "refused for the test".to_string(),
+        })
+    }
+}
+
 /// A testkit repository and the `Env` over it, with the store in a folder of its own,
 /// both kept as long as the bench.
 pub(crate) struct Bench {
@@ -124,26 +155,50 @@ impl Bench {
     }
 
     /// What a use case reads through: the bench's repository and options, `store`
-    /// (from `self.env.open_store()`), and `notes`.
+    /// (from `self.env.open_store()`), `notes` and the tests' grammars.
     pub(crate) fn reading<'a, N>(
         &'a self,
         store: &'a mut SqliteStore,
         notes: &'a N,
-    ) -> Reading<'a, Repo, SqliteStore, N> {
+    ) -> Reading<'a, Repo, SqliteStore, N, impl Grammars> {
+        self.reading_with(
+            store,
+            notes,
+            sorcerer_leyline_lang::adapters::testing::grammars(),
+        )
+    }
+
+    /// What a use case reads through, as [`Bench::reading`], with `grammars`.
+    pub(crate) fn reading_with<'a, N, G>(
+        &'a self,
+        store: &'a mut SqliteStore,
+        notes: &'a N,
+        grammars: &'a G,
+    ) -> Reading<'a, Repo, SqliteStore, N, G> {
         Reading {
-            view: self.view(notes),
+            view: self.view_with(notes, grammars),
             store,
         }
     }
 
     /// What a use case reads through when it opens no store: the bench's repository and
-    /// options, and `notes`.
-    pub(crate) fn view<'a, N>(&'a self, notes: &'a N) -> RepoView<'a, Repo, N> {
+    /// options, `notes` and the tests' grammars.
+    pub(crate) fn view<'a, N>(&'a self, notes: &'a N) -> RepoView<'a, Repo, N, impl Grammars> {
+        self.view_with(notes, sorcerer_leyline_lang::adapters::testing::grammars())
+    }
+
+    /// What a use case reads through when it opens no store, as [`Bench::view`], with
+    /// `grammars`.
+    pub(crate) fn view_with<'a, N, G>(
+        &'a self,
+        notes: &'a N,
+        grammars: &'a G,
+    ) -> RepoView<'a, Repo, N, G> {
         RepoView {
             repo: &self.env.repo,
             options: &self.env.options,
             notes,
-            grammars: &sorcerer_leyline_lang::CompiledIn,
+            grammars,
         }
     }
 }

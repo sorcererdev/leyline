@@ -145,15 +145,7 @@ fn run_with(a: &Tree, b: Option<&Tree>, renamed: Renamed) -> Run {
     let (c1, c2) = (repo.resolve(&c1).unwrap(), repo.resolve(&c2).unwrap());
     let store_dir = tempfile::tempdir().unwrap();
     let mut store = open_store(store_dir.path());
-    let diff = semantic_diff(
-        &repo,
-        &mut store,
-        &sorcerer_leyline_lang::CompiledIn,
-        &c1,
-        &c2,
-        &Options::default(),
-    )
-    .unwrap();
+    let diff = semantic_diff(&repo, &mut store, grammars(), &c1, &c2, &Options::default()).unwrap();
     let (at_a, at_b) = match renamed {
         Renamed::Both => (Some(&diff.renames), Some(&diff.renames)),
         Renamed::FirstOnly => (Some(&diff.renames), None),

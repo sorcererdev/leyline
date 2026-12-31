@@ -7,6 +7,7 @@ use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::syntactic::language_files;
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::registry::for_path;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -28,14 +29,15 @@ pub(crate) struct Request {
 /// Indexes the history reachable from the commit and says so, finds the definition the
 /// target names there (none or several fail, after the history is said), and the other
 /// definitions of its shape; last, how many files of its language were not read.
-pub(crate) fn copies<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn copies<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     request: &Request,
 ) -> Result<Copies, Error>
 where
     R: Repository,
     S: Store + LineageStore,
     N: Notes,
+    G: Grammars,
 {
     index_revs(reading, std::slice::from_ref(&request.commit))?;
     let (defs, _, at) = tracked(reading, &request.commit, &request.target)?;
@@ -65,8 +67,8 @@ fn of_the_same_shape(defs: &[DefAt], at: usize) -> Vec<String> {
 
 /// How many files of the language of `definition` were not read at `commit`. A copy is
 /// in the definition's language: the unread files of another do not count.
-fn unread_of_its_language<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn unread_of_its_language<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     commit: &CommitId,
     definition: &DefAt,
 ) -> Result<u32, Error> {

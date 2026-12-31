@@ -13,6 +13,7 @@ use sorcerer_leyline_history::domain::def_at::DefAt;
 use sorcerer_leyline_history::domain::git::BlobId;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_lang::domain::address::{address, parse_address};
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -55,8 +56,8 @@ pub(crate) enum CodeLimit {
 /// dependency half reaches as `diff` asks it (a half that cannot be had fails, pointing at
 /// leaving out `--deps`, at the working folder too), then the bytes of the files whose
 /// code is carried, then the description; code over its limit fails.
-pub(crate) fn city<R, S, N, D, W, I, F>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn city<R, S, N, D, W, I, F, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     folder: &F,
     request: &Request<'_>,
@@ -69,6 +70,7 @@ where
     W: Workplace,
     I: Indexers,
     F: WorkingFolder,
+    G: Grammars,
 {
     let found = changed(reading, &request.changed)?;
     let view = &reading.view;
@@ -95,8 +97,8 @@ where
 
 /// What the dependency half of the change reaches, from `store`, which `changed` read:
 /// asked as `diff` asks it, a half that cannot be had failing as `--deps` says.
-fn reach<R, N, D, W, I, S, F>(
-    view: &RepoView<'_, R, N>,
+fn reach<R, N, D, W, I, S, F, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     store: &S,
     folder: &F,
@@ -112,6 +114,7 @@ where
     I: Indexers,
     S: Store,
     F: WorkingFolder,
+    G: Grammars,
 {
     let asked = diff::Request {
         from: request.changed.from.clone(),
@@ -127,8 +130,8 @@ where
 /// What the city is given, the files' bytes aside: the revisions as the answer names them
 /// and as given, the definitions of each end, the items, what was carried, the files
 /// read, the folder's keys, and the reach.
-fn input<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn input<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     found: &Changed,
     reach: Option<Reach>,
 ) -> Input {

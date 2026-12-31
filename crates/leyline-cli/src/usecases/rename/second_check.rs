@@ -10,6 +10,7 @@ use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_deps::usecases::deps_of_tree::{Ask, edited_tree};
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use super::INDEXER_BUDGET;
 use crate::domain::rename::check::{self, CheckFailure, ReadBack};
@@ -34,8 +35,8 @@ pub(super) enum Second {
 /// places of files the engine does not read where HEAD's index gives one of the
 /// definitions renamed are not compared: they are told as not updated. Nothing is said
 /// of the run.
-pub(super) fn second_check<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+pub(super) fn second_check<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &Asking<'_, D, W, I>,
     commit: &CommitId,
     positions: &TreePositions,
@@ -45,6 +46,7 @@ where
     R: Repository,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let find = |config: &DepsConfig| asking.indexers.find(config);
     let ask = Ask {

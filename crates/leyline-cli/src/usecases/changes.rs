@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::lookup::events_at;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::domain::lineage::{Event, EventKind, LineageId};
 use sorcerer_leyline_store::domain::oid::Oid;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
@@ -40,8 +41,8 @@ pub(crate) struct Since {
 /// leaves out the commits with an event of the lineage there. The answer depends on a
 /// shallow history's depth without `--since`, or when a commit listed created the
 /// definition.
-pub(crate) fn changes<R, S, N, T>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn changes<R, S, N, T, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     typed_revisions: &T,
     request: &Request,
 ) -> Result<Changes, Error>
@@ -50,6 +51,7 @@ where
     S: Store + LineageStore,
     N: Notes,
     T: TypedRevisions,
+    G: Grammars,
 {
     let mut tips = vec![request.commit.clone()];
     tips.extend(request.since.iter().map(|since| since.commit.clone()));
@@ -69,8 +71,8 @@ where
 
 /// The commits with an event of the lineage `id` at `--since`, which is resolved again
 /// from what was typed; none without `--since`.
-fn commits_at_since<R, S, N, T>(
-    reading: &Reading<'_, R, S, N>,
+fn commits_at_since<R, S, N, T, G>(
+    reading: &Reading<'_, R, S, N, G>,
     typed_revisions: &T,
     id: LineageId,
     since: Option<&Since>,

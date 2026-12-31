@@ -322,6 +322,13 @@ narrower, so the compiler still says when nothing calls a function.
     are the domain's; the command line and the wiring call them where a command decides
     them, before the store is made (`changed_request.rs` and `city_description.rs` for
     `changed` and `city`).
+    It is also the one place the grammars are made: `grammars_in_force` makes the
+    process's one value (of the type `GrammarsInForce`) at the first need and keeps it,
+    and each `Env` holds it. From there it is lent, never made again: to the use cases
+    in the `RepoView` of `Env::reading` and `Env::view`, to `DiskFolder`, and to the
+    live city's readings of the folder through its `Source`, on whichever thread
+    reads. A grammar that cannot be had is the command's error, said as a store that
+    cannot be opened is.
   - one file a port's adapter, named in "The ports".
   - `live/`: `city --watch` (see below).
   - `disk_pages.rs`: `city`'s page and its description written to the disk.
@@ -491,8 +498,9 @@ through the libraries' ports, and the rest through ports of their own, one file 
 | `Said` (`said.rs`) | `setup`'s lines, each out before the step it describes | `StdoutLines` (`stdout_lines.rs`) |
 
 Two more files hold structs that lend ports to a use case, and no trait:
-`reading.rs` (`Reading` and `RepoView`: the repository, the indexing options, the notes
-and the store, borrowed for one command, made by `Env::reading` and `Env::view`) and
+`reading.rs` (`Reading` and `RepoView`: the repository, the indexing options, the notes,
+the grammars and the store, borrowed for one command, made by `Env::reading` and
+`Env::view`; a use case bounds the grammars by `Grammars`, as it bounds the others) and
 `asking.rs` (`Asking`: the dependency file, the workplace and the indexers, lent for one
 call, made from the `DependencyHalf` of `adapters/env.rs`).
 
@@ -502,7 +510,10 @@ workplace port. All but the repository's say each call they are given to one rec
 `Heard`, which also takes what the use case says through `Notes`, so that a test reads
 in one list what was asked and said, in order. `Bench` wires a testkit repository and a
 real store in a folder of its own into what a use case reads. A test may still use a
-real adapter where it needs one, as the test of `defs` uses `EnvTypedPaths`.
+real adapter where it needs one, as the test of `defs` uses `EnvTypedPaths`. `Bench`
+parses with the tests' grammars; `CountingGrammars` and `RefusingGrammars` stand in for
+them where a test asks which languages were asked for, or what a grammar that cannot be
+had does.
 
 ## Files outside the layers
 

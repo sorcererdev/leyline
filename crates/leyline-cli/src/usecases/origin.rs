@@ -3,6 +3,7 @@
 
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::domain::lineage::{Event, EventKind};
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
@@ -25,14 +26,15 @@ pub(crate) struct Request {
 /// target names there (none or several fail, after the history is said) and its events:
 /// a lineage with none fails ([`Error::NoEventRecorded`]); for a first event that is a
 /// copy, where its source lived then is looked up last.
-pub(crate) fn origin<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn origin<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     request: &Request,
 ) -> Result<Origin, Error>
 where
     R: Repository,
     S: Store + LineageStore,
     N: Notes,
+    G: Grammars,
 {
     let commit = &request.commit;
     let traced = traced(

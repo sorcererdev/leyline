@@ -18,6 +18,7 @@ use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::syntactic::language_files;
 use sorcerer_leyline_lang::domain::registry::Language;
 use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::deps_store::DepsStore;
 
 use crate::domain::deps_request::{DepsArgs, Without};
@@ -60,8 +61,8 @@ pub(crate) enum StoredTable {
 /// nothing is opened or made: the half is [`Unavailable::NotStored`], unless the indexer
 /// is not found, which is said first, as when the file is there. Asked to run, or with
 /// the file there, the file is opened before the indexer is looked for.
-pub(crate) fn language_half<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn language_half<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     asked: HalfAsked<'_>,
 ) -> Result<Result<TreeDeps, Unavailable>, Error>
@@ -71,6 +72,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let (commit, language) = (asked.commit, asked.language);
     let (repo, options, grammars) = (view.repo, view.options, view.grammars);
@@ -83,8 +85,8 @@ where
 
 /// The table of names of one language at a commit, asked as [`language_half`] asks the
 /// half, with nothing left out by request and the usual line before the indexer runs.
-pub(crate) fn language_places<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn language_places<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     commit: &CommitId,
     language: &'static Language,
@@ -97,6 +99,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let fresh = matches!(stored, StoredTable::Ignored);
     let (repo, options, grammars) = (view.repo, view.options, view.grammars);
@@ -110,8 +113,8 @@ where
 
 /// What the index says of one language at a commit, asked as [`language_half`] asks the
 /// half, with nothing left out by request and the usual line before the indexer runs.
-pub(crate) fn language_positions<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn language_positions<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     commit: &CommitId,
     language: &'static Language,
@@ -134,8 +137,8 @@ where
 /// One entry per language that has a file at `commit`, in name order, the half being
 /// needed: the first language whose half cannot be had fails the command, naming
 /// `revision`, the revision as written, and the indexer of no later language runs.
-pub(crate) fn halves<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn halves<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     commit: &CommitId,
     revision: &str,
@@ -148,6 +151,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     languages_at(view, commit)?
         .into_values()
@@ -165,8 +169,8 @@ where
 /// file and an indexer at it, whatever was left out by request (`index --deps
 /// --retry`). A dependency file that cannot be used fails the command, naming
 /// `revision`, as the half would.
-pub(crate) fn forget_failures<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn forget_failures<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     commit: &CommitId,
     revision: &str,
@@ -200,8 +204,8 @@ where
 }
 
 /// The languages with a file at `commit`, by name.
-pub(crate) fn languages_at<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn languages_at<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     commit: &CommitId,
 ) -> Result<BTreeMap<&'static str, &'static Language>, Error> {
     Ok(language_files(view.repo, commit, view.options)?
@@ -273,8 +277,8 @@ fn plainly<'a>(
 /// What `call` gives with the dependency file, the workplace and the [`Ask`] that
 /// [`language_half`] describes, and what it says through the notes: that the indexer
 /// starts, runs again without a file, has ended, and kept its error output.
-fn through_the_half<R, N, D, W, I, T>(
-    view: &RepoView<'_, R, N>,
+fn through_the_half<R, N, D, W, I, T, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     asked: HalfAsked<'_>,
     call: impl FnOnce(&mut D::Store, &W, &Ask) -> Result<Result<T, Unavailable>, HistoryError>,
@@ -359,8 +363,8 @@ fn failed<T>(half: &Result<T, Unavailable>) -> bool {
 
 /// Says the file that keeps the indexer's error output for the tree of `commit`, when
 /// it is beside the dependency file.
-fn say_errors_kept<R: Repository, N: Notes, D: DepsFile>(
-    view: &RepoView<'_, R, N>,
+fn say_errors_kept<R: Repository, N: Notes, D: DepsFile, G>(
+    view: &RepoView<'_, R, N, G>,
     deps: &D,
     commit: &CommitId,
 ) -> Result<(), Error> {

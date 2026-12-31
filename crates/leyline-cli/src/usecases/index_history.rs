@@ -6,6 +6,7 @@ use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::domain::lineage::summary::HistorySummary;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::index_history::index_history;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -17,14 +18,15 @@ use crate::ports::reading::Reading;
 /// the history was deeper than when it was indexed, that the lineages stored were cleared
 /// and computed again; then what was indexed. With the working folder among `tips`, its
 /// step is run in memory after HEAD's history.
-pub(crate) fn index_revs<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn index_revs<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     tips: &[CommitId],
 ) -> Result<HistorySummary, Error>
 where
     R: Repository,
     S: Store + LineageStore,
     N: Notes,
+    G: Grammars,
 {
     let view = &reading.view;
     let summary = index_history(

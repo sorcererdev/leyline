@@ -44,7 +44,7 @@ pub(crate) fn run(
         Writing::InTheFolder
     };
     let mut half = env.dependency_half();
-    let folder = DiskFolder::new(&env.repo, &env.options);
+    let folder = DiskFolder::new(&env.repo, &env.options, env.grammars);
     let request = Request {
         head,
         target,

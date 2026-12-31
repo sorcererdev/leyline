@@ -34,7 +34,7 @@ pub(crate) fn described(
     let request = request(env, a, b, asked)?;
     let mut store = env.open_store()?;
     let mut half = env.dependency_half();
-    let folder = DiskFolder::new(&env.repo, &env.options);
+    let folder = DiskFolder::new(&env.repo, &env.options, env.grammars);
     city(
         &mut env.reading(&mut store),
         &mut half.asking(),

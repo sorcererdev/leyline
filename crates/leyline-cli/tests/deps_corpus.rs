@@ -33,7 +33,9 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::{
     CommitId, ExportLimits, IgnoreSet, Options, Repo, language_files, semantic_diff,
 };
-use sorcerer_leyline_lang::{Budget, Language, ParsedFile, Renames, own_name, parse_file};
+use sorcerer_leyline_lang::{
+    Budget, Grammars, Language, ParsedFile, Ready, Renames, own_name, parse_file,
+};
 use sorcerer_leyline_platform::{paths, testing};
 use sorcerer_leyline_store::{DepsKey, DepsStore, SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
@@ -95,6 +97,13 @@ static HEAVY: Mutex<()> = Mutex::new(());
 /// The lock every test that runs the indexer or the binary holds.
 fn heavy() -> MutexGuard<'static, ()> {
     HEAVY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// [`python`], ready to parse.
+fn python_ready() -> &'static Ready {
+    sorcerer_leyline_lang::adapters::testing::grammars()
+        .ready(python())
+        .unwrap()
 }
 
 fn python() -> &'static Language {
@@ -293,7 +302,7 @@ fn try_half(
         repo,
         &mut deps,
         dir,
-        &sorcerer_leyline_lang::CompiledIn,
+        sorcerer_leyline_lang::adapters::testing::grammars(),
         commit,
         python(),
         &Options::default(),
@@ -389,7 +398,7 @@ fn parsed_of<'s>(half: &TreeDeps, sources: &'s BTreeMap<String, Vec<u8>>) -> Vec
             let source = sources
                 .get(path)
                 .expect("a file of the half has its source");
-            parse_file(python(), source, Budget::unlimited()).expect("unlimited")
+            parse_file(python_ready(), source, Budget::unlimited()).expect("unlimited")
         })
         .collect()
 }
@@ -1715,7 +1724,7 @@ fn httpx_test_functions(repo_dir: &Path) -> Vec<String> {
             continue;
         }
         let source = repo.read_blob(&f.blob).unwrap();
-        let parsed = parse_file(python(), &source, Budget::unlimited()).expect("unlimited");
+        let parsed = parse_file(python_ready(), &source, Budget::unlimited()).expect("unlimited");
         let defs = &parsed.defs().defs;
         for (i, def) in defs.iter().enumerate() {
             let text = &source[def.start_byte as usize..def.end_byte as usize];
@@ -2767,7 +2776,7 @@ fn time_the_warm_dependency_half(repo: &Repo, store: &Path, ends: &[CommitId; 2]
     let d = semantic_diff(
         repo,
         &mut lineage,
-        &sorcerer_leyline_lang::CompiledIn,
+        sorcerer_leyline_lang::adapters::testing::grammars(),
         &ends[0],
         &ends[1],
         &options,
@@ -2876,7 +2885,7 @@ fn parse_parallel(sources: &[Vec<u8>]) -> Vec<ParsedFile<'_>> {
             .map(|part| {
                 s.spawn(move || {
                     part.iter()
-                        .map(|src| parse_file(python(), src, Budget::seconds(10.0)).unwrap())
+                        .map(|src| parse_file(python_ready(), src, Budget::seconds(10.0)).unwrap())
                         .collect::<Vec<_>>()
                 })
             })

@@ -306,7 +306,7 @@ fn the_indexer_is_asked_of_head_only() {
     let base = repo.resolve("HEAD").unwrap();
     let folder = Folder::read(
         &repo,
-        &sorcerer_leyline_lang::CompiledIn,
+        sorcerer_leyline_lang::adapters::testing::grammars(),
         &base,
         &Options::default(),
     )

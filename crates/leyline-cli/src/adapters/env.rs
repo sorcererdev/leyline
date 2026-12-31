@@ -3,6 +3,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use sorcerer_leyline_deps::{ScratchWorkplace, Unavailable};
@@ -114,8 +115,20 @@ pub(crate) struct GlobalOptions {
     pub(crate) file_budget: f64,
 }
 
-/// Where a command runs and what it reads with: the repository, the indexing options and
-/// the store's path.
+/// The grammars the program parses with.
+pub(crate) type GrammarsInForce = sorcerer_leyline_lang::CompiledIn;
+
+/// The one grammars value of the process: made at the first need, kept for the life of
+/// the process, and lent from here to every use case and adapter that parses, the
+/// threads of `city --watch` among them. Each `Env` holds it, so each command, and each
+/// answer of `city --watch`, parses with the same one, and a language is made ready once.
+fn grammars_in_force() -> &'static GrammarsInForce {
+    static GRAMMARS: OnceLock<GrammarsInForce> = OnceLock::new();
+    GRAMMARS.get_or_init(|| GrammarsInForce {})
+}
+
+/// Where a command runs and what it reads with: the repository, the indexing options,
+/// the store's path and the grammars.
 pub(crate) struct Env {
     /// The directory the command runs from: `-C DIR`, or the current directory.
     pub(crate) start: PathBuf,
@@ -127,6 +140,8 @@ pub(crate) struct Env {
     /// What says the lines of what is being done: on stderr as the commands say them,
     /// unless `city --watch` sets its own.
     pub(crate) notes: NotesInForce,
+    /// The grammars every file is parsed with: the process's one value.
+    pub(crate) grammars: &'static GrammarsInForce,
 }
 
 /// The notes a command runs with: one of the two adapters of [`Notes`].
@@ -258,6 +273,7 @@ impl Env {
             store_path,
             deps_dir,
             notes: NotesInForce::Stderr(StderrNotes::default()),
+            grammars: grammars_in_force(),
         })
     }
 
@@ -278,12 +294,7 @@ impl Env {
             return Ok(folder.id.clone());
         }
         let head = self.repo.resolve("HEAD")?;
-        let folder = Folder::read(
-            &self.repo,
-            &sorcerer_leyline_lang::CompiledIn,
-            &head,
-            &self.options,
-        )?;
+        let folder = Folder::read(&self.repo, self.grammars, &head, &self.options)?;
         let id = folder.id.clone();
         self.attach(folder);
         Ok(id)
@@ -321,11 +332,11 @@ impl Env {
     }
 
     /// What a use case reads through: the repository, `store` (opened by
-    /// [`Env::open_store`]), the indexing options and the notes in force.
+    /// [`Env::open_store`]), the indexing options, the notes in force and the grammars.
     pub(crate) fn reading<'a>(
         &'a self,
         store: &'a mut SqliteStore,
-    ) -> Reading<'a, Repo, SqliteStore, NotesInForce> {
+    ) -> Reading<'a, Repo, SqliteStore, NotesInForce, GrammarsInForce> {
         Reading {
             view: self.view(),
             store,
@@ -333,13 +344,13 @@ impl Env {
     }
 
     /// What a use case reads through when it opens no store: the repository, the
-    /// indexing options and the notes in force.
-    pub(crate) fn view(&self) -> RepoView<'_, Repo, NotesInForce> {
+    /// indexing options, the notes in force and the grammars.
+    pub(crate) fn view(&self) -> RepoView<'_, Repo, NotesInForce, GrammarsInForce> {
         RepoView {
             repo: &self.repo,
             options: &self.options,
             notes: &self.notes,
-            grammars: &sorcerer_leyline_lang::CompiledIn,
+            grammars: self.grammars,
         }
     }
 

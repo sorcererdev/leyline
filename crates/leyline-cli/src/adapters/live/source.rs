@@ -27,16 +27,18 @@ use notify::{
 use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
 use super::bell::LOOK;
-use crate::adapters::env::{Env, resolved};
+use crate::adapters::env::{Env, GrammarsInForce, resolved};
 use crate::adapters::watch_notes::WatchNotes;
 use crate::error::{Error, Unfollowed};
 
 /// Where the working folder's text comes from, and what says it may have changed.
 pub(crate) trait Source {
-    /// The folder as this source has it, read against `base`.
+    /// The folder as this source has it, read against `base`, its files parsed with
+    /// `grammars`.
     fn read(
         &mut self,
         repo: &Repo,
+        grammars: &GrammarsInForce,
         base: &CommitId,
         options: &Options,
     ) -> Result<Folder, sorcerer_leyline_history::Error>;
@@ -536,10 +538,11 @@ impl Source for Disk {
     fn read(
         &mut self,
         repo: &Repo,
+        grammars: &GrammarsInForce,
         base: &CommitId,
         options: &Options,
     ) -> Result<Folder, sorcerer_leyline_history::Error> {
-        let read = Folder::read(repo, &sorcerer_leyline_lang::CompiledIn, base, options);
+        let read = Folder::read(repo, grammars, base, options);
         if let Some(root) = repo.work_dir() {
             match &read {
                 Ok(folder) => self.walked(&root, folder.walked()),
@@ -635,7 +638,8 @@ mod tests {
     /// Reads the folder through `disk`, which must succeed.
     fn read(disk: &mut Disk, env: &Env) {
         let head = env.repo.resolve("HEAD").unwrap();
-        disk.read(&env.repo, &head, &env.options).unwrap();
+        disk.read(&env.repo, env.grammars, &head, &env.options)
+            .unwrap();
     }
 
     /// Whether something that counts is heard within `within`.

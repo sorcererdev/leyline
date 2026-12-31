@@ -130,12 +130,14 @@ mod tests {
     /// module first, then each definition in source order.
     fn defs_of(source: &str) -> Vec<DefAt> {
         use sorcerer_leyline_history::domain::git::BlobId;
+        use sorcerer_leyline_lang::adapters::testing::grammars;
         use sorcerer_leyline_lang::domain::extract::analyze;
         use sorcerer_leyline_lang::domain::registry::for_path;
+        use sorcerer_leyline_lang::ports::grammars::Grammars;
         use sorcerer_leyline_store::domain::oid::Oid;
 
         let language = for_path("a.py").expect("a registered language");
-        analyze(language, source.as_bytes())
+        analyze(grammars().ready(language).unwrap(), source.as_bytes())
             .defs
             .into_iter()
             .enumerate()

@@ -9,6 +9,7 @@ use sorcerer_leyline_deps::domain::lists::{Reach, reached, target};
 use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use crate::domain::answer::Answer;
 use crate::domain::questions::lists::{
@@ -40,8 +41,8 @@ pub(crate) struct Request {
 /// two targets found in that order, the search in the table of `a` (two of different
 /// languages are joined by no chain), then at the folder the definitions edited on the
 /// way.
-pub(crate) fn reach<R, N, D, W, I, S, F>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn reach<R, N, D, W, I, S, F, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     store: &mut S,
     folder: &F,
@@ -55,6 +56,7 @@ where
     I: Indexers,
     S: StoreFile,
     F: WorkingFolder,
+    G: Grammars,
 {
     let from = answered_from(view, asking, store, folder, &request.asked)?;
     let a = find_target(view, store, &from, &request.a)?;

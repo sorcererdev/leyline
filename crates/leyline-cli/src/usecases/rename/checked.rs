@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use super::Made;
 use super::second_check::{Second, second_check};
@@ -22,8 +23,8 @@ use crate::ports::reading::RepoView;
 /// failure. How long each took is read from `clock` and said in the view's notes: after a
 /// read-back that fails, its time alone; after the second check, both; nothing when
 /// either is an error.
-pub(super) fn checked<R, N, D, W, I, C>(
-    view: &RepoView<'_, R, N>,
+pub(super) fn checked<R, N, D, W, I, C, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &Asking<'_, D, W, I>,
     clock: &C,
     made: &Made,
@@ -34,6 +35,7 @@ where
     W: Workplace,
     I: Indexers,
     C: Clock,
+    G: Grammars,
 {
     let r = &ReadBack {
         tree: made.tree,
@@ -76,8 +78,8 @@ where
 /// The line, from 1, of each byte `failures` name, when their words are written: of the
 /// edited bytes of a file that holds an edit, else of HEAD's bytes of a file the engine
 /// reads, else of the file in HEAD's tree, read now.
-fn lines_named<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn lines_named<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     made: &Made,
     failures: &[CheckFailure],
 ) -> BTreeMap<(String, usize), u32> {
@@ -108,8 +110,8 @@ fn line_at(bytes: &[u8], byte: usize) -> u32 {
 
 /// The line, from 1, of `byte` of the file `path` of `commit`'s tree, a file the engine
 /// does not read; 1 when the tree has no such file to be read.
-fn line_in_tree<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn line_in_tree<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     commit: &CommitId,
     path: &str,
     byte: usize,

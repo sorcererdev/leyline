@@ -155,7 +155,7 @@ mod tests {
         let head = repo.resolve("HEAD").unwrap();
         let folder = Folder::read(
             &repo,
-            &sorcerer_leyline_lang::CompiledIn,
+            sorcerer_leyline_lang::adapters::testing::grammars(),
             &head,
             &Options::default(),
         )

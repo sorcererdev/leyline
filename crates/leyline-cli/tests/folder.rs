@@ -119,7 +119,7 @@ impl World {
         let head = repo.resolve("HEAD").unwrap();
         let id = Folder::read(
             &repo,
-            &sorcerer_leyline_lang::CompiledIn,
+            sorcerer_leyline_lang::adapters::testing::grammars(),
             &head,
             &Options::default(),
         )
@@ -607,7 +607,7 @@ fn a_question_about_the_folder_writes_nothing_into_it() {
     let head = repo.resolve("HEAD").unwrap();
     let id = Folder::read(
         &repo,
-        &sorcerer_leyline_lang::CompiledIn,
+        sorcerer_leyline_lang::adapters::testing::grammars(),
         &head,
         &Options::default(),
     )

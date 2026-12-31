@@ -6,24 +6,32 @@ use std::path::{Path, PathBuf};
 
 use sorcerer_leyline_history::{CommitId, Folder, Options, Repo, inputs_changed};
 
+use crate::adapters::env::GrammarsInForce;
 use crate::adapters::rename_write;
 use crate::error::Error;
 use crate::ports::working_folder::{WorkingFolder, WriteFailure};
 
 /// [`WorkingFolder`] as the history library reads the folder of `repo` from the disk,
-/// under `options`, and as a rename reads it again and writes in it.
+/// under `options`, parsing with `grammars`, and as a rename reads it again and writes in
+/// it.
 pub(crate) struct DiskFolder<'a> {
     repo: &'a Repo,
     options: &'a Options,
+    grammars: &'a GrammarsInForce,
     /// The root of the working folder, found at the first ask that needs it.
     root: OnceCell<PathBuf>,
 }
 
 impl<'a> DiskFolder<'a> {
-    pub(crate) fn new(repo: &'a Repo, options: &'a Options) -> DiskFolder<'a> {
+    pub(crate) fn new(
+        repo: &'a Repo,
+        options: &'a Options,
+        grammars: &'a GrammarsInForce,
+    ) -> DiskFolder<'a> {
         DiskFolder {
             repo,
             options,
+            grammars,
             root: OnceCell::new(),
         }
     }
@@ -41,12 +49,7 @@ impl<'a> DiskFolder<'a> {
 
 impl WorkingFolder for DiskFolder<'_> {
     fn read_on(&self, base: &CommitId) -> Result<Folder, Error> {
-        Ok(Folder::read(
-            self.repo,
-            &sorcerer_leyline_lang::CompiledIn,
-            base,
-            self.options,
-        )?)
+        Ok(Folder::read(self.repo, self.grammars, base, self.options)?)
     }
 
     fn inputs_changed(
