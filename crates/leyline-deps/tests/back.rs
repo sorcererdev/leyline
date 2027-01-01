@@ -385,3 +385,38 @@ fn a_module_is_before_nothing() {
     assert!(!through.values().any(|&before| before == module));
     assert!(!through.contains_key(&def_id(&p, "e.py:n")));
 }
+
+/// "Tie": `y` and `x` both call `c`, and `t` calls both. `y` comes first in the file, so
+/// it has the smaller id; `x` has the smaller address.
+const TIE: &str = "\
+def c():
+    return 1
+
+def y():
+    return c()
+
+def x():
+    return c()
+
+def t():
+    return y() + x()
+";
+
+#[test]
+fn of_two_before_at_one_step_the_smaller_address_is_kept() {
+    let tree = [("t.py", TIE)];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("t.py", "c", 2), "t.py:c")
+        .refer(At("t.py", "c", 3), "t.py:c")
+        .refer(At("t.py", "y", 2), "t.py:y")
+        .refer(At("t.py", "x", 2), "t.py:x");
+    let p = places_all(&tree, &fake);
+    let (x, y) = (def_id(&p, "t.py:x"), def_id(&p, "t.py:y"));
+    assert!(y < x, "the fixture is as meant: y has the smaller id");
+    let found = back(&p, &["t.py:c"], &[], &[]);
+    let c = def_id(&p, "t.py:c");
+    // `t` is reached at step 2 through `y` and `x`, both at step 1: `x`, the smaller
+    // address, is kept, not `y`, the smaller id.
+    let expected = BTreeMap::from([(x, c), (y, c), (def_id(&p, "t.py:t"), x)]);
+    assert_eq!(found.through, BTreeMap::from([(c, expected)]));
+}

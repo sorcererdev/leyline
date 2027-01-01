@@ -1722,6 +1722,72 @@ mod lines {
         assert_eq!(v["lines"]["left_out"], 0);
     }
 
+    /// `b.py` of "Kinds" with a longer `make`, long enough for a rename to be guessed:
+    /// what it adds holds no name, so its lines and names are those of "Kinds".
+    const B_LONG_MAKE: &str = "from a import Base, f\n\n\
+                               class Sub(Base):\n    def run(self):\n        f()\n        return f\n\n\
+                               def make():\n    g()\n    1 + 2 + 3 + 4 + 5 + 6 + 7 + 8\n    \
+                               return Base()\n";
+
+    #[test]
+    fn a_line_from_a_renamed_and_edited_definition_starts_at_its_new_place() {
+        let mut h = History::new();
+        let files = [("a.py", A), ("b.py", B_LONG_MAKE)];
+        commit(&mut h, "one", &files, kinds_index(A, B_LONG_MAKE, true));
+        // In the folder `make` is renamed `build` and one number of it is edited.
+        h.write(
+            "b.py",
+            B_LONG_MAKE
+                .replace("def make()", "def build()")
+                .replace("+ 8", "+ 9"),
+        );
+        let v = city(&h, &["--deps"]);
+        let moved: Vec<(&str, &str)> = v["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["from"].is_string())
+            .map(|c| (c["address"].as_str().unwrap(), c["from"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            moved,
+            [("b.py:build", "b.py:make")],
+            "the fixture is as meant: {}",
+            v["changes"]
+        );
+        // By hand: `build` is the last present building, as `make` was, number 7; the
+        // outline of `make`, where it was, is 8.
+        let mut now = KINDS_THINGS.to_vec();
+        now[7] = "b.py:build";
+        now.push("b.py:make");
+        assert_eq!(things(&v), now, "{v}");
+        assert_eq!(v["buildings"][5]["drawn"], "present");
+        assert_eq!(v["buildings"][6]["drawn"], "was");
+        // HEAD's two rows out of `make` start at 7, `build`, never at the outline, with
+        // their numbers; every other row of "Kinds" is as it was.
+        assert_eq!(
+            v["lines"]["between"],
+            json!([
+                [1, 0, 0, 0, 0, 0, 1, 0],
+                [1, 2, 0, 0, 0, 0, 1, 0],
+                [1, 4, 0, 0, 0, 0, 1, 0],
+                [5, 2, 1, 0, 1, 0, 0, 0],
+                [5, 3, 0, 0, 0, 0, 0, 1],
+                [6, 4, 2, 1, 0, 1, 0, 0],
+                [7, 2, 1, 1, 0, 0, 0, 0],
+                [7, 3, 0, 0, 0, 0, 0, 1]
+            ]),
+            "{}",
+            v["lines"]
+        );
+        // Its text changed: its lines may have changed, under its new address. Its name
+        // not followed, `g`, is counted under that address too.
+        assert_eq!(listed(&v, "not_certain"), ["b.py:build"], "{}", v["lines"]);
+        assert_eq!(listed(&v, "unfollowed"), ["b.py:build"], "{}", v["lines"]);
+        assert_eq!(v["lines"]["not_yet"], json!([]));
+        assert_eq!(v["lines"]["left_out"], 0);
+    }
+
     #[test]
     fn a_line_to_a_removed_definition_is_gone() {
         let h = kinds_at_head();

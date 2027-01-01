@@ -1322,3 +1322,60 @@ fn a_module_under_the_cause_is_before_nothing() {
     assert_eq!(before.get("e.py:r"), Some(&Some("c.py:m1")), "{before:?}");
     assert!(!before.values().any(|&b| b == Some("c.py")), "{before:?}");
 }
+
+/// "Tie": `y` and `x` both call `c`, and `t` calls both. `y` comes first in the file, so
+/// it has the smaller id; `x` has the smaller address.
+const TIE: &str = "\
+def c():
+    return 1
+
+def y():
+    return c()
+
+def x():
+    return c()
+
+def t():
+    return y() + x()
+";
+
+const TIE_REFS: [Ref; 4] = [
+    ("t.py", "c", 2, "t.py:c"),
+    ("t.py", "c", 3, "t.py:c"),
+    ("t.py", "y", 2, "t.py:y"),
+    ("t.py", "x", 2, "t.py:x"),
+];
+
+#[test]
+fn of_two_before_at_one_step_the_smaller_address_is_kept() {
+    let edited = TIE.replace("return 1", "return 2");
+    let got = run(
+        &Tree {
+            files: &[("t.py", TIE)],
+            refs: &TIE_REFS,
+        },
+        &Tree {
+            files: &[("t.py", &edited)],
+            refs: &TIE_REFS,
+        },
+    );
+    let id = |address: &str| got.deps_b.graph.id(address).unwrap();
+    assert!(
+        id("t.py:y") < id("t.py:x"),
+        "the fixture is as meant: y has the smaller id"
+    );
+    let through = &got.through;
+    assert_eq!(through.causes.len(), 1, "{through:?}");
+    assert_eq!(through.causes[0].cause, "t.py:c");
+    // `t` is reached at step 2 through `y` and `x`, both at step 1: `x`, the smaller
+    // address, is kept, not `y`, the smaller id.
+    assert_eq!(
+        befores(&through.causes[0]),
+        [
+            ("t.py:t", Some("t.py:x")),
+            ("t.py:x", Some("t.py:c")),
+            ("t.py:y", Some("t.py:c")),
+        ]
+        .into()
+    );
+}

@@ -9,6 +9,10 @@ use serde_json::ser::{CharEscape, Formatter, PrettyFormatter};
 /// The key whose value has its rows on one line.
 const KEY: &[u8] = b"lines";
 
+/// The pretty printer's layout, but for the rows inside the outermost object's `lines`:
+/// a list or object that is an item of a list there is written on one line, its items
+/// parted by `", "` and its keys by `": "`, at any depth inside it. What comes after
+/// `lines` is the pretty printer's again, as is everything before it.
 pub(crate) struct RowsFormatter<'a> {
     pretty: PrettyFormatter<'a>,
     /// Lists and objects open now.

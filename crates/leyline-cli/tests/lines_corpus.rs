@@ -519,6 +519,8 @@ struct Chains {
     longest: usize,
     /// Chains that leave what is drawn.
     cut: usize,
+    /// Steps between two parts of one definition, which are no row.
+    parts: usize,
 }
 
 /// One cause of the reach: its name, its definitions with the one before each, and those
@@ -560,19 +562,29 @@ fn causes(d: &Described) -> Vec<Cause> {
         .collect()
 }
 
+/// Whether `a` and `b` are two parts of one definition: two addresses that are the same
+/// with the ordinals off.
+fn parts_of_one(a: &str, b: &str) -> bool {
+    a != b && without_ordinals(a) == without_ordinals(b)
+}
+
 /// Every chain of the reach ends at its cause: from each definition listed under a cause,
 /// `through` is followed to the definition before it, and on until the cause. Each step
-/// is a row of `between` with a use or an implied use; every definition on the way is
+/// is a row of `between` with a use or an implied use, except a step between two parts of
+/// one definition, which is never a row (the lines leave such a pair out, the walks of
+/// the reach do not) and is counted in `parts`; every definition on the way is
 /// listed under the same cause; the one before a definition is the cause exactly when it
 /// is in `direct`. With `cut`, a chain may stop at `null`, where it
 /// leaves what is drawn; without, none does, and no chain is longer than the shortest
-/// along rows through definitions listed under the cause that are not blocks (a module
-/// is not walked through).
+/// along rows and steps between parts through definitions listed under the cause that are
+/// not blocks (a module is not walked through).
 fn check_chains(d: &Described, cut: bool) -> Chains {
     let what = &d.what;
     let present = d.present();
     let rows = d.rows_by_number();
-    let step = |from: usize, to: usize| rows.get(&(from, to)).is_some_and(|n| n[0] > 0 || n[5] > 0);
+    let row = |from: usize, to: usize| rows.get(&(from, to)).is_some_and(|n| n[0] > 0 || n[5] > 0);
+    let step =
+        |from: usize, to: usize| row(from, to) || parts_of_one(d.address(from), d.address(to));
     let mut seen = Chains::default();
     for cause in causes(d) {
         let name = cause.name.as_str();
@@ -607,12 +619,16 @@ fn check_chains(d: &Described, cut: bool) -> Chains {
                     seen.cut += 1;
                     break;
                 };
-                assert!(
-                    step(number(at), number(b)),
-                    "{what}: cause {name}: the step {at} -> {b} of the chain of {def} \
-                     {chain:?} is no row with a use or an implied use; the row is {:?}",
-                    rows.get(&(number(at), number(b)))
-                );
+                if parts_of_one(at, b) {
+                    seen.parts += 1;
+                } else {
+                    assert!(
+                        row(number(at), number(b)),
+                        "{what}: cause {name}: the step {at} -> {b} of the chain of {def} \
+                         {chain:?} is no row with a use or an implied use; the row is {:?}",
+                        rows.get(&(number(at), number(b)))
+                    );
+                }
                 assert!(
                     !chain.contains(&b),
                     "{what}: cause {name}: the chain of {def} {chain:?} comes back to {b}"
@@ -634,8 +650,8 @@ fn check_chains(d: &Described, cut: bool) -> Chains {
                     shortest.get(def.as_str()),
                     Some(&steps),
                     "{what}: cause {name}: the chain of {def} {chain:?} has {steps} steps; \
-                     the shortest along rows through definitions listed under the cause \
-                     has the number shown (None: there is none)"
+                     the shortest along rows and steps between parts through definitions \
+                     listed under the cause has the number shown (None: there is none)"
                 );
             }
             seen.chains += 1;
@@ -645,8 +661,9 @@ fn check_chains(d: &Described, cut: bool) -> Chains {
     seen
 }
 
-/// The fewest steps from each definition listed under `cause` to it, along rows with a
-/// use or an implied use, stepping only to the cause or to a definition listed under it
+/// The fewest steps from each definition listed under `cause` to it, along `step` (a row
+/// with a use or an implied use, or a step between two parts of one definition), stepping
+/// only to the cause or to a definition listed under it
 /// that is no block.
 fn shortest<'c>(
     d: &Described,
@@ -902,9 +919,13 @@ fn check_narrowed(whole: &Described, narrowed: &Described, within: &str) -> (usi
 const SMALL_A: &str = "def f():\n    return 1\n";
 const SMALL_A_EDITED: &str = "def f():\n    y = 3\n    return 1 + y\n";
 const SMALL_B: &str = "from a import f\n\n\ndef g():\n    return f()\n";
-/// `h` calls `g`, which calls `f`; `k` calls the class `K`, which has a constructor.
+/// `h` calls `g`, which calls `f`; `k` calls the class `K`, which has a constructor; the
+/// property `P.v` is in two parts: its getter calls `g`, and its setter's decorator names
+/// the getter.
 const SMALL_C: &str = "from b import g\n\n\nclass K:\n    def __init__(self):\n        pass\n\n\n\
-                       def h():\n    return g()\n\n\ndef k():\n    return K()\n";
+                       def h():\n    return g()\n\n\ndef k():\n    return K()\n\n\n\
+                       class P:\n    @property\n    def v(self):\n        return g()\n\n    \
+                       @v.setter\n    def v(self, x):\n        pass\n";
 
 fn small_index(a: &str) -> Vec<u8> {
     let python = sorcerer_leyline_lang::by_name("python").expect("python is registered");
@@ -917,12 +938,21 @@ fn small_index(a: &str) -> Vec<u8> {
         .refer(At("c.py", "g", 2), "b.py:g")
         .refer(At("c.py", "K", 2), "c.py:K")
         .local(At("c.py", "self", 1), 1)
+        .outside(At("c.py", "property", 1), "builtins/property#")
+        .local(At("c.py", "self", 2), 2)
+        .refer(At("c.py", "g", 3), "b.py:g")
+        .refer(At("c.py", "v", 2), "c.py:P.v")
+        .outside(At("c.py", "setter", 1), "builtins/property#setter().")
+        .local(At("c.py", "self", 3), 3)
+        .local(At("c.py", "x", 1), 4)
         .scip()
 }
 
 /// Each check on a small tree of three files in two commits, `f` edited in the second:
-/// `h` reaches `f` in two steps, `k` uses the constructor of `K` only by implication, and
-/// the path `c.py` cuts the chain of `h`. What the checks count is pinned, so that none
+/// `h` and the getter of `P.v` reach `f` in two steps, the setter of `P.v` in three, the
+/// first of them to the getter, a step between two parts of one definition, which is no
+/// row; `k` uses the constructor of `K` only by implication; and the path `c.py` cuts the
+/// chains of `h` and of both parts of `P.v`. What the checks count is pinned, so that none
 /// of them passes by checking nothing.
 #[test]
 fn the_checks_hold_on_a_small_tree() {
@@ -945,7 +975,7 @@ fn the_checks_hold_on_a_small_tree() {
     assert_eq!(check_sums(&d), (2, 0), "{}", v["lines"]);
     let chains = check_chains(&d, false);
     assert!(
-        chains.chains >= 2 && chains.longest == 2 && chains.cut == 0,
+        chains.chains >= 4 && chains.longest == 3 && chains.cut == 0 && chains.parts == 1,
         "{chains:?}: {}",
         v["reach"]
     );
@@ -957,6 +987,8 @@ fn the_checks_hold_on_a_small_tree() {
             "b.py:g",
             "c.py:K",
             "c.py:K.__init__",
+            "c.py:P",
+            "c.py:P.v",
             "c.py:h",
             "c.py:k"
         ]
@@ -977,7 +1009,11 @@ fn the_checks_hold_on_a_small_tree() {
     check_rows(&narrowed);
     check_sums(&narrowed);
     let cut = check_chains(&narrowed, true);
-    assert!(cut.cut >= 1, "{cut:?}: {}", narrowed_v["reach"]);
+    assert!(
+        cut.cut >= 1 && cut.parts == 1,
+        "{cut:?}: {}",
+        narrowed_v["reach"]
+    );
     let (given, left_out) = check_narrowed(&d, &narrowed, "c.py");
     assert!(given > 0 && left_out > 0, "{}", narrowed_v["lines"]);
 }
@@ -1141,7 +1177,8 @@ fn every_sum_is_the_sum_of_its_rows() {
 }
 
 /// For every definition the change reaches, following `through` arrives at its cause;
-/// each step is a row of `between` with a use or an implied use; every definition on the
+/// each step is a row of `between` with a use or an implied use, or a step between two
+/// parts of one definition, which is no row and is counted; every definition on the
 /// way is listed under the same cause; no shorter chain runs through them.
 #[test]
 #[ignore]
@@ -1161,8 +1198,9 @@ fn every_chain_ends_at_its_cause_along_rows_of_the_description() {
         v["reach"]["causes"]
     );
     println!(
-        "{test}: {} chains followed, the longest of {} steps",
-        chains.chains, chains.longest
+        "{test}: {} chains followed, the longest of {} steps; {} steps between two parts \
+         of one definition, which are no row",
+        chains.chains, chains.longest, chains.parts
     );
 }
 
@@ -1247,10 +1285,12 @@ fn with_a_path_no_row_names_a_thing_that_is_not_drawn() {
     );
     println!(
         "{test}: {given} rows given, {left_out} left out (the whole description: {} rows, \
-         {} left out); {} chains, {} of them cut",
+         {} left out); {} chains, {} of them cut; {} steps between two parts of one \
+         definition, which are no row",
         whole.rows.len(),
         whole.left_out,
         chains.chains,
-        chains.cut
+        chains.cut,
+        chains.parts
     );
 }

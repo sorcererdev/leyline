@@ -137,13 +137,44 @@ fn one_address_twice() -> Input {
     data
 }
 
+/// Two lines between nested folders: `pkg/sub/a.py` uses `pkg/b.py`, and `a/b/c/x.py`
+/// uses `a/d/y.py`.
+fn nested() -> Input {
+    let defs = vec![
+        module("pkg/sub/a.py", 1),
+        def("pkg/sub/a.py:g", Some("pkg/sub/a.py"), 10),
+        module("pkg/b.py", 1),
+        def("pkg/b.py:f", Some("pkg/b.py"), 10),
+        module("a/b/c/x.py", 1),
+        def("a/b/c/x.py:h", Some("a/b/c/x.py"), 10),
+        module("a/d/y.py", 1),
+        def("a/d/y.py:k", Some("a/d/y.py"), 10),
+    ];
+    let mut data = input(defs.clone(), defs, vec![]);
+    data.lines = Some(lines(
+        vec![
+            line("pkg/sub/a.py:g", "pkg/b.py:f", [1, 0, 0, 0, 0]),
+            line("a/b/c/x.py:h", "a/d/y.py:k", [0, 1, 0, 0, 0]),
+        ],
+        &[],
+    ));
+    data
+}
+
 /// The description of `data`, as written.
 fn written(data: &Input) -> Value {
     serde_json::to_value(describe(data)).unwrap()
 }
 
 fn all_inputs() -> Vec<Input> {
-    vec![kinds(), areas(), beside(), renamed(), one_address_twice()]
+    vec![
+        kinds(),
+        areas(),
+        beside(),
+        renamed(),
+        one_address_twice(),
+        nested(),
+    ]
 }
 
 /// The rows of `key` in the lines of a description, as numbers.
@@ -237,6 +268,39 @@ fn a_file_beside_a_folder_is_a_block_in_areas() {
     assert_eq!(value["districts"][1]["path"], "pkg");
     assert_eq!(rows(&value, "areas"), [[1, 0, 0, 1, 1, 1, 0, 0, 0]]);
     assert_eq!(rows(&value, "files"), [[0, 1, 1, 1, 0, 0, 0]]);
+}
+
+#[test]
+fn nested_folders_meet_at_the_children_of_their_innermost_common_folder() {
+    let value = written(&nested());
+    let paths = |key: &str| -> Vec<String> {
+        value[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["path"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        paths("districts"),
+        ["", "a", "a/b", "a/b/c", "a/d", "pkg", "pkg/sub"]
+    );
+    assert_eq!(
+        paths("blocks"),
+        ["a/b/c/x.py", "a/d/y.py", "pkg/b.py", "pkg/sub/a.py"]
+    );
+    // The innermost common folder of `a/b/c` and `a/d` is `a`: its children `a/b`
+    // (district 2) and `a/d` (district 4), one inherits. That of `pkg/sub` and `pkg` is
+    // `pkg`: its children `pkg/sub` (district 6) and the block `pkg/b.py` (block 2), one
+    // call.
+    assert_eq!(
+        rows(&value, "areas"),
+        [[0, 2, 0, 4, 1, 0, 1, 0, 0], [0, 6, 1, 2, 1, 1, 0, 0, 0]]
+    );
+    assert_eq!(
+        rows(&value, "files"),
+        [[0, 1, 1, 0, 1, 0, 0], [3, 2, 1, 1, 0, 0, 0]]
+    );
 }
 
 /// The path of the file of each thing, by its number, and whether it is present.

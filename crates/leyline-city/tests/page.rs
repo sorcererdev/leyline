@@ -122,6 +122,22 @@ fn template() -> String {
 }
 
 #[test]
+fn the_page_writes_the_word_import_in_its_two_places_only() {
+    let text = template();
+    // The control's option, its value and its text, and the key of the columns: three
+    // times, on two lines, each whole line as written here.
+    assert_eq!(text.matches("import").count(), 3);
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains("import")).collect();
+    assert_eq!(
+        lines,
+        [
+            "<option value=\"import\">import</option>",
+            "  var COLUMN = { \"uses\": 0, \"call\": 1, \"inherits\": 2, \"other\": 3, \"import\": 4 };"
+        ]
+    );
+}
+
+#[test]
 fn the_page_has_its_hook() {
     let text = template();
     for name in [

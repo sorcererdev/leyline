@@ -4,7 +4,9 @@
 mod common;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
-use sorcerer_leyline_deps::{Counts, DefId, Line, NotCovered, Places, Settled, lines, users};
+use sorcerer_leyline_deps::{
+    Counts, DefId, Line, NotCovered, Places, Settled, lines, users, walk_back,
+};
 
 use common::{def_id, graph_and_places, places_all, python};
 
@@ -38,7 +40,8 @@ const C: &str = "def c():\n    return 1\n\n\
                  def p():\n    return q()\n\n\
                  def q():\n    return p() + c()\n";
 
-/// The tree "Chains": one file of definitions that call each other.
+/// The tree "Chains": one file of definitions that call each other, `p` and `q` each
+/// other. The first leaf `q` is the call in `p`, which comes before `def q`.
 fn chains() -> ([(&'static str, &'static str); 1], FakeIndex) {
     let tree = [("c.py", C)];
     let fake = FakeIndex::new(python(), &tree)
@@ -46,7 +49,7 @@ fn chains() -> ([(&'static str, &'static str); 1], FakeIndex) {
         .refer(At("c.py", "c", 3), "c.py:c")
         .refer(At("c.py", "m1", 2), "c.py:m1")
         .refer(At("c.py", "m2", 2), "c.py:m2")
-        .refer(At("c.py", "q", 2), "c.py:q")
+        .refer(At("c.py", "q", 1), "c.py:q")
         .refer(At("c.py", "p", 2), "c.py:p")
         .refer(At("c.py", "c", 4), "c.py:c");
     (tree, fake)
@@ -133,6 +136,46 @@ fn a_definition_that_names_itself_has_no_line_to_itself() {
     assert!(got.lines.is_empty(), "{got:?}");
 }
 
+/// A property in two parts: the getter `C.host` calls `fmt`, the setter `C.host#2` calls
+/// `check`, and the setter's decorator `@host.setter` names both parts.
+fn property() -> ([(&'static str, &'static str); 1], FakeIndex) {
+    let tree = [(
+        "m.py",
+        "class C:\n    @property\n    def host(self):\n        return fmt()\n\n    \
+         @host.setter\n    def host(self, v):\n        check(v)\n\n\
+         def check(v):\n    pass\n\n\
+         def fmt():\n    pass\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree)
+        .outside(At("m.py", "property", 1), "builtins/property#")
+        .local(At("m.py", "self", 1), 1)
+        .refer(At("m.py", "fmt", 1), "m.py:fmt")
+        .refer(At("m.py", "host", 2), "m.py:C.host")
+        .outside(At("m.py", "setter", 1), "builtins/property#setter().")
+        .local(At("m.py", "self", 2), 2)
+        .local(At("m.py", "v", 1), 3)
+        .local(At("m.py", "v", 2), 3)
+        .refer(At("m.py", "check", 1), "m.py:check");
+    (tree, fake)
+}
+
+#[test]
+fn a_step_between_two_parts_of_one_definition_is_no_line() {
+    let (tree, fake) = property();
+    let p = places_all(&tree, &fake);
+    let (getter, setter) = (def_id(&p, "m.py:C.host"), def_id(&p, "m.py:C.host#2"));
+    // The getter edited: the setter, whose decorator names it, is listed under it, and
+    // the getter is what it was reached through.
+    let back = walk_back(&p, &[getter], &[], &[]);
+    assert_eq!(back.under[&getter], [(setter, true)], "{back:?}");
+    assert_eq!(back.through[&getter][&setter], getter, "{back:?}");
+    // That step is no line: there is none between the two parts, either way round.
+    let got = lines(&p);
+    let between = |x: DefId, y: DefId| got.lines.iter().any(|l| l.from == x && l.to == y);
+    assert!(!between(setter, getter), "{got:?}");
+    assert!(!between(getter, setter), "{got:?}");
+}
+
 #[test]
 fn the_two_parts_of_one_definition_have_no_line_between_them() {
     let tree = [(
@@ -213,5 +256,9 @@ fn lines_agree_with_users() {
             checked += usize::from(!uses.is_empty() || !implied.is_empty());
         }
     }
-    assert!(checked >= 6, "{checked}");
+    // By hand, the definitions with a user or an implied user. "Kinds": `Base` (`Sub`,
+    // `make`), `Base.__init__` (implied in both) and `f` (`Sub.run`); `a.py` has only an
+    // import. "Chains": `c` (`m1`, `m2`, `q`), `m1` and `m2` (`top`), `p` (`q`) and `q`
+    // (`p`). Three and five.
+    assert_eq!(checked, 8);
 }

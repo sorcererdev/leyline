@@ -96,6 +96,30 @@ mod tests {
     }
 
     #[test]
+    fn a_key_after_lines_is_written_as_json_text_writes_it() {
+        // No rows inside `lines`, or no `lines` key at all: the whole text is the pretty
+        // printer's.
+        for value in [
+            serde_json::json!({ "lines": 0, "z": [[1, 2]] }),
+            serde_json::json!({ "k": "lines", "z": [[1]] }),
+        ] {
+            assert_eq!(
+                description_json(&value).unwrap(),
+                json_text(&value).unwrap(),
+                "{value}"
+            );
+        }
+        // A row inside `lines`, then `z`: only the row is on one line.
+        let value = serde_json::json!({ "lines": { "between": [[1, 2]] }, "z": [[1, 2]] });
+        let text = description_json(&value).unwrap();
+        let wanted = "{\n  \"lines\": {\n    \"between\": [\n      [1, 2]\n    ]\n  },\n  \"z\": [\n    [\n      1,\n      2\n    ]\n  ]\n}\n";
+        assert_eq!(text, wanted);
+        let pretty = json_text(&value).unwrap();
+        let z = |t: &str| t[t.find("\"z\"").unwrap()..].to_string();
+        assert_eq!(z(&text), z(&pretty));
+    }
+
+    #[test]
     fn the_same_value_either_way() {
         let value = with_lines();
         let one = description_json(&value).unwrap();
