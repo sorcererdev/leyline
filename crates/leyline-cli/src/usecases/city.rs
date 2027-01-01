@@ -1,18 +1,21 @@
 //! `city`: the description of what changed between two revisions, as the city crate
 //! draws it. It computes no change of its own: the items and the definitions are what
-//! `changed` finds, and the reach, when asked, is the dependency half as `diff` asks it.
+//! `changed` finds, the reach, when asked, is the dependency half as `diff` asks it, and
+//! the lines between two commits are those of the later commit's tables of names.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sorcerer_leyline_city::domain::describe::{Description, describe};
 use sorcerer_leyline_city::domain::layout::{
-    Def, Folder, Input, Item, Reach, Sources, code_bytes, code_paths,
+    Def, Folder, Input, Item, Lines, Reach, Sources, code_bytes, code_paths,
 };
+use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_history::domain::def_at::DefAt;
-use sorcerer_leyline_history::domain::git::BlobId;
+use sorcerer_leyline_history::domain::git::{BlobId, CommitId};
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_lang::domain::address::{address, parse_address};
+use sorcerer_leyline_lang::domain::registry::by_name;
 use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
@@ -20,7 +23,8 @@ use sorcerer_leyline_store::ports::store::Store;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::paths::within;
 use crate::domain::reports::changed::Changed;
-use crate::domain::reports::city::reach_of;
+use crate::domain::reports::city::{lines_of, reach_of};
+use crate::domain::reports::diff::{Ends, Half};
 use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;
 use crate::ports::asking::Asking;
@@ -30,6 +34,7 @@ use crate::ports::notes::Notes;
 use crate::ports::reading::{Reading, RepoView};
 use crate::ports::working_folder::WorkingFolder;
 use crate::usecases::changed::{self, changed};
+use crate::usecases::deps_half::{StoredTable, language_places};
 use crate::usecases::diff::{self, Strict};
 
 /// What `city` is asked.
@@ -54,8 +59,9 @@ pub(crate) enum CodeLimit {
 
 /// What `changed` finds (the history said first), then, with `deps`, what the
 /// dependency half reaches as `diff` asks it (a half that cannot be had fails, pointing at
-/// leaving out `--deps`, at the working folder too), then the bytes of the files whose
-/// code is carried, then the description; code over its limit fails.
+/// leaving out `--deps`, at the working folder too) and, between two commits, the lines
+/// of the later one, then the bytes of the files whose code is carried, then the
+/// description; code over its limit fails.
 pub(crate) fn city<R, S, N, D, W, I, F, G>(
     reading: &mut Reading<'_, R, S, N, G>,
     asking: &mut Asking<'_, D, W, I>,
@@ -74,19 +80,16 @@ where
 {
     let found = changed(reading, &request.changed)?;
     let view = &reading.view;
-    let reach = match request.deps {
-        Some(args) => Some(reach(
-            view,
-            asking,
-            &*reading.store,
-            folder,
-            request,
-            args,
-            &found,
-        )?),
-        None => None,
+    let (reach, lines) = match request.deps {
+        Some(args) => {
+            let (reach, lines) =
+                reach(view, asking, &*reading.store, folder, request, args, &found)?;
+            (Some(reach), lines)
+        }
+        None => (None, None),
     };
     let mut input = input(view, &found, reach);
+    input.lines = lines;
     if let CodeLimit::Bytes(_) = request.code_limit {
         input.sources = Some(sources(view.repo, &input, &found)?);
     }
@@ -96,7 +99,9 @@ where
 }
 
 /// What the dependency half of the change reaches, from `store`, which `changed` read:
-/// asked as `diff` asks it, a half that cannot be had failing as `--deps` says.
+/// asked as `diff` asks it, a half that cannot be had failing as `--deps` says. Between
+/// two commits, with it, the lines of the later commit ([`later_lines`]); none at the
+/// working folder.
 fn reach<R, N, D, W, I, S, F, G>(
     view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
@@ -105,7 +110,7 @@ fn reach<R, N, D, W, I, S, F, G>(
     request: &Request<'_>,
     args: &DepsArgs,
     changed: &Changed,
-) -> Result<Reach, Error>
+) -> Result<(Reach, Option<Lines>), Error>
 where
     R: Repository,
     N: Notes,
@@ -124,7 +129,47 @@ where
         strict: Strict::Fail,
     };
     let half = diff::found(view, asking, store, folder, &asked, &changed.diff)?;
-    Ok(reach_of(half))
+    let lines = match &half {
+        Half::Commits { ends, .. } => Some(later_lines(view, asking, &changed.to, ends, args)),
+        Half::NotAsked { .. } | Half::Folder(_) => None,
+    };
+    Ok((reach_of(half), lines))
+}
+
+/// The lines of the tables of names at `to`, the later commit, of each language whose
+/// entry in `ends` was had and whose half at `to` read a file: each table asked once, as
+/// stored when that half was asked, so the indexer does not run for it. A language with
+/// no file read at `to` has no definition there and is not asked (its half at `to` was
+/// never asked, and asking now would run the indexer). A language whose table cannot be
+/// had, for any reason, gives no lines and does not fail the command.
+fn later_lines<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
+    asking: &mut Asking<'_, D, W, I>,
+    to: &CommitId,
+    ends: &Ends,
+    args: &DepsArgs,
+) -> Lines
+where
+    R: Repository,
+    N: Notes,
+    D: DepsFile,
+    W: Workplace,
+    I: Indexers,
+    G: Grammars,
+{
+    let mut tables = Vec::new();
+    for (name, both) in ends {
+        let read_at_to = matches!(both, Ok((_, at_to)) if !at_to.files.is_empty());
+        let Some(language) = by_name(name).filter(|_| read_at_to) else {
+            continue;
+        };
+        let asked = language_places(view, asking, to, language, args, StoredTable::MayAnswer);
+        if let Ok(Ok(table)) = asked {
+            tables.push(table.places);
+        }
+    }
+    let tables: Vec<&Places> = tables.iter().collect();
+    lines_of(&tables)
 }
 
 /// What the city is given, the files' bytes aside: the revisions as the answer names them

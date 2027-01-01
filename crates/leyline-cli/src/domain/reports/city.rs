@@ -1,7 +1,10 @@
 //! What `city` is given of what `diff` found about the dependency half: the reach, as the
-//! city crate takes it, with the causes and the lists as `diff` writes them.
+//! city crate takes it, with the causes and the lists as `diff` writes them; and the
+//! lines of the tables of names, by address.
 
-use sorcerer_leyline_city::domain::layout::{Reach, ReachLanguage, User};
+use sorcerer_leyline_city::domain::layout::{Line, Lines, Reach, ReachLanguage, User};
+use sorcerer_leyline_deps::domain::lines::lines;
+use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::domain::through::{Affected, Cause, Through};
 use sorcerer_leyline_deps::domain::tree::NotCovered;
 
@@ -141,4 +144,32 @@ fn reach_language(entry: Entry<'_>, at: NotCoveredAt) -> ReachLanguage {
 /// The paths of `files`, in the order recorded.
 fn paths(files: &[NotCovered]) -> Vec<String> {
     files.iter().map(|f| f.path.clone()).collect()
+}
+
+/// The lines of `tables`, one table for each language, as the city takes them: each
+/// definition written as its address in its own table, the tables' lines one after the
+/// other in the order given. No two tables name one pair, since an address is of one
+/// file and a file of one language. None is HEAD's or left for later.
+pub(crate) fn lines_of(tables: &[&Places]) -> Lines {
+    let mut all = Lines::default();
+    for places in tables {
+        let found = lines(places);
+        let address = |id| places.defs[id as usize].address.clone();
+        all.between.extend(found.lines.into_iter().map(|l| Line {
+            from: address(l.from),
+            to: address(l.to),
+            call: l.counts.call,
+            inherits: l.counts.inherits,
+            other: l.counts.other,
+            import: l.counts.import,
+            implied: l.implied,
+        }));
+        all.unfollowed.extend(
+            found
+                .unfollowed
+                .into_iter()
+                .map(|(id, count)| (address(id), count)),
+        );
+    }
+    all
 }

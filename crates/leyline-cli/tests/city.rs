@@ -1172,3 +1172,555 @@ fn one_file_is_the_only_file() {
         "1 definition (a function, a class or the like) differs, in the only file."
     );
 }
+
+/// The lines between definitions of the later commit: `--deps`, with the fake indexer.
+mod lines {
+    use serde_json::{Value, json};
+    use sorcerer_leyline_deps::testing::{At, FakeIndex};
+
+    use super::{common, json_of};
+    use common::{History, RS_ONE};
+
+    const A: &str = "class Base:\n    def __init__(self):\n        pass\n\n\
+                     def f():\n    return 1\n";
+    /// `a.py` with `return 2` added to `f`.
+    const A_EDITED: &str = "class Base:\n    def __init__(self):\n        pass\n\n\
+                            def f():\n    return 1\n    return 2\n";
+    const B: &str = "from a import Base, f\n\n\
+                     class Sub(Base):\n    def run(self):\n        f()\n        return f\n\n\
+                     def make():\n    g()\n    return Base()\n";
+    /// `b.py` whose `make` no longer calls `Base`.
+    const B_NO_BASE: &str = "from a import Base, f\n\n\
+                             class Sub(Base):\n    def run(self):\n        f()\n        return f\n\n\
+                             def make():\n    g()\n    return 2\n";
+
+    fn python() -> &'static sorcerer_leyline_lang::Language {
+        sorcerer_leyline_lang::by_name("python").expect("python is registered")
+    }
+
+    /// The index of the tree "Kinds" with `a` and `b` the texts of its two files; with
+    /// `base_called`, the `Base` of `return Base()` refers to `a.py:Base`.
+    fn kinds_index(a: &str, b: &str, base_called: bool) -> Vec<u8> {
+        let fake = FakeIndex::new(python(), &[("a.py", a), ("b.py", b)])
+            .module(At("b.py", "a", 1), "a")
+            .refer(At("b.py", "Base", 1), "a.py:Base")
+            .refer(At("b.py", "f", 1), "a.py:f")
+            .refer(At("b.py", "Base", 2), "a.py:Base")
+            .refer(At("b.py", "f", 2), "a.py:f")
+            .refer(At("b.py", "f", 3), "a.py:f")
+            .local(At("a.py", "self", 1), 1)
+            .local(At("b.py", "self", 1), 1);
+        let fake = if base_called {
+            fake.refer(At("b.py", "Base", 3), "a.py:Base")
+        } else {
+            fake
+        };
+        fake.scip()
+    }
+
+    /// `files` written and committed as `key`, the fake indexer giving `index`.
+    fn commit(h: &mut History, key: &str, files: &[(&str, &str)], index: Vec<u8>) {
+        for (path, text) in files {
+            h.write(path, text);
+        }
+        h.fake(key, index);
+        h.commit(key);
+    }
+
+    /// The tree "Kinds", then `return 2` added to `f`; `extra` files are in both commits.
+    fn kinds_with(extra: &[(&str, &str)]) -> History {
+        let mut h = History::new();
+        let one = [&[("a.py", A), ("b.py", B)][..], extra].concat();
+        commit(&mut h, "one", &one, kinds_index(A, B, true));
+        let two = [&[("a.py", A_EDITED), ("b.py", B)][..], extra].concat();
+        commit(&mut h, "two", &two, kinds_index(A_EDITED, B, true));
+        h
+    }
+
+    fn city_out(h: &History, args: &[&str]) -> String {
+        let mut all = vec!["city"];
+        all.extend_from_slice(args);
+        all.push("--json");
+        h.run_fake(&all, 0).stdout
+    }
+
+    fn city(h: &History, args: &[&str]) -> Value {
+        json_of(&city_out(h, args))
+    }
+
+    /// The addresses of the things of a description, by number: `blocks`, then
+    /// `buildings`.
+    fn things(v: &Value) -> Vec<String> {
+        ["blocks", "buildings"]
+            .iter()
+            .flat_map(|key| v[*key].as_array().unwrap().clone())
+            .map(|t| t["address"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The numbers of "Kinds" as Task 5 gives them.
+    const KINDS_THINGS: [&str; 8] = [
+        "a.py",
+        "b.py",
+        "a.py:Base",
+        "a.py:Base.__init__",
+        "a.py:f",
+        "b.py:Sub",
+        "b.py:Sub.run",
+        "b.py:make",
+    ];
+
+    #[test]
+    fn the_city_of_two_commits_has_the_lines_of_the_later() {
+        let h = kinds_with(&[]);
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        assert_eq!(things(&v), KINDS_THINGS, "{v}");
+        let lines = &v["lines"];
+        assert_eq!(
+            lines["between"],
+            json!([
+                [1, 0, 0, 0, 0, 0, 1, 0],
+                [1, 2, 0, 0, 0, 0, 1, 0],
+                [1, 4, 0, 0, 0, 0, 1, 0],
+                [5, 2, 1, 0, 1, 0, 0, 0],
+                [5, 3, 0, 0, 0, 0, 0, 1],
+                [6, 4, 2, 1, 0, 1, 0, 0],
+                [7, 2, 1, 1, 0, 0, 0, 0],
+                [7, 3, 0, 0, 0, 0, 0, 1]
+            ]),
+            "{lines}"
+        );
+        assert_eq!(lines["files"], json!([[1, 0, 4, 2, 1, 1, 3]]));
+        assert_eq!(lines["areas"], json!([]));
+        assert_eq!(lines["left_out"], 0);
+        assert_eq!(lines["unfollowed"], json!([[7, 1]]));
+        assert_eq!(lines["not_certain"], json!([]));
+        assert_eq!(lines["not_yet"], json!([]));
+        // The later commit's table comes from the index its half stored: the indexer
+        // ran once for each commit, and not again.
+        assert_eq!(h.fake_runs(), 2);
+    }
+
+    #[test]
+    fn a_line_only_the_earlier_commit_had_is_not_there() {
+        let mut h = History::new();
+        commit(
+            &mut h,
+            "one",
+            &[("a.py", A), ("b.py", B)],
+            kinds_index(A, B, true),
+        );
+        commit(
+            &mut h,
+            "two",
+            &[("a.py", A), ("b.py", B_NO_BASE)],
+            kinds_index(A, B_NO_BASE, false),
+        );
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        assert_eq!(things(&v), KINDS_THINGS, "{v}");
+        // By hand: `make` no longer calls `Base`, so neither its line to `Base` nor the
+        // one to `Base.__init__` it implied is there; `g` is still not followed.
+        assert_eq!(
+            v["lines"]["between"],
+            json!([
+                [1, 0, 0, 0, 0, 0, 1, 0],
+                [1, 2, 0, 0, 0, 0, 1, 0],
+                [1, 4, 0, 0, 0, 0, 1, 0],
+                [5, 2, 1, 0, 1, 0, 0, 0],
+                [5, 3, 0, 0, 0, 0, 0, 1],
+                [6, 4, 2, 1, 0, 1, 0, 0]
+            ]),
+            "{}",
+            v["lines"]
+        );
+        assert_eq!(v["lines"]["files"], json!([[1, 0, 3, 1, 1, 1, 3]]));
+        assert_eq!(v["lines"]["unfollowed"], json!([[7, 1]]));
+    }
+
+    #[test]
+    fn a_file_of_a_language_with_no_indexer_has_no_rows() {
+        let h = kinds_with(&[("lib.rs", RS_ONE)]);
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let block = v["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["path"] == "lib.rs")
+            .unwrap_or_else(|| panic!("no block of lib.rs: {v}"));
+        assert_eq!(block["reach"], "not_known");
+        // The numbers of the things in the file: its block and its buildings.
+        let in_file: Vec<u64> = things(&v)
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.as_str() == "lib.rs" || a.starts_with("lib.rs:"))
+            .map(|(i, _)| i as u64)
+            .collect();
+        assert!(in_file.len() >= 2, "{in_file:?}: {v}");
+        let lines = &v["lines"];
+        let named = |row: &Value, at: &[usize]| {
+            at.iter()
+                .any(|&i| in_file.contains(&row[i].as_u64().unwrap()))
+        };
+        // A block's number in `blocks`, as `files` and `areas` of kind 1 give it, is its
+        // number as a thing: the blocks come first.
+        for row in lines["between"].as_array().unwrap() {
+            assert!(!named(row, &[0, 1]), "{row}");
+        }
+        for row in lines["files"].as_array().unwrap() {
+            assert!(!named(row, &[0, 1]), "{row}");
+        }
+        for row in lines["areas"].as_array().unwrap() {
+            for (kind, at) in [(0, 1), (2, 3)] {
+                assert!(row[kind] == 0 || !named(row, &[at]), "{row}");
+            }
+        }
+        for row in lines["unfollowed"].as_array().unwrap() {
+            assert!(!named(row, &[0]), "{row}");
+        }
+        // The rest of the tree still has its lines.
+        assert_eq!(lines["between"].as_array().unwrap().len(), 8, "{lines}");
+    }
+
+    #[test]
+    fn a_language_gone_from_the_later_commit_runs_no_indexer() {
+        // The first commit has the tree "Kinds"; the second has none of its files.
+        let mut h = History::new();
+        commit(
+            &mut h,
+            "one",
+            &[("a.py", A), ("b.py", B)],
+            kinds_index(A, B, true),
+        );
+        h.remove("a.py").remove("b.py").write("lib.rs", RS_ONE);
+        h.commit("two");
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        assert_eq!(h.fake_runs(), 1);
+        assert_eq!(v["lines"]["between"], json!([]), "{}", v["lines"]);
+        assert_eq!(v["lines"]["unfollowed"], json!([]));
+    }
+
+    #[test]
+    fn two_runs_give_the_same_bytes() {
+        let h = kinds_with(&[]);
+        let first = city_out(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let again = city_out(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let between = &json_of(&first)["lines"]["between"];
+        assert_eq!(between.as_array().unwrap().len(), 8, "{between}");
+        assert_eq!(first, again);
+        // A second store, asked from nothing, gives the same bytes too.
+        let other = kinds_with(&[]);
+        let fresh = city_out(&other, &["HEAD~1", "HEAD", "--deps"]);
+        let ids = |h: &History, text: &str| text.replace(&h.c[0], "ONE").replace(&h.c[1], "TWO");
+        assert_eq!(ids(&h, &first), ids(&other, &fresh));
+    }
+
+    #[test]
+    fn without_deps_lines_is_null_and_nothing_else_differs() {
+        let mut h = History::new();
+        h.write("s.py", "def f():\n    return 1\n");
+        h.commit("one");
+        h.write("s.py", "def f():\n    return 2\n");
+        h.commit("two");
+        let out = city_out(&h, &["HEAD~1", "HEAD"]);
+        let expected = WITHOUT_DEPS.replace("FROM", &h.c[0]).replace("TO", &h.c[1]);
+        assert_eq!(out, expected);
+    }
+
+    /// The answer of `city HEAD~1 HEAD --json` on a file whose one function has its body
+    /// edited, as it was before lines were drawn, with `"lines": null` after `"reach"`.
+    /// `FROM` and `TO` stand for the two commits.
+    const WITHOUT_DEPS: &str = r#"{
+  "version": 1,
+  "from": "FROM",
+  "to": "TO",
+  "from_given": "HEAD~1",
+  "to_given": "HEAD",
+  "within": null,
+  "complete": true,
+  "files": 1,
+  "files_not_read": 0,
+  "sentences": [
+    "1 definition (a function, a class or the like) differs, in the only file.",
+    "1 was changed.",
+    "All of it is in the top folder."
+  ],
+  "notes": [
+    "What this change reaches was not asked for (--deps)."
+  ],
+  "counts": {
+    "added": 0,
+    "removed": 0,
+    "body_changed": 1,
+    "identifiers_changed": 0,
+    "references_updated": 0,
+    "reordered": 0,
+    "moved": 0
+  },
+  "changes": [
+    {
+      "address": "s.py:f",
+      "from": null,
+      "kind": "function",
+      "change": "body_changed",
+      "guess": null
+    }
+  ],
+  "code": [
+    {
+      "lines": [
+        {
+          "mark": "kept",
+          "a": 1,
+          "b": 1,
+          "text": "def f():"
+        },
+        {
+          "mark": "removed",
+          "a": 2,
+          "text": "    return 1"
+        },
+        {
+          "mark": "added",
+          "b": 2,
+          "text": "    return 2"
+        }
+      ],
+      "folds": []
+    }
+  ],
+  "size": [
+    3,
+    3
+  ],
+  "districts": [
+    {
+      "path": "",
+      "at": [
+        0,
+        0,
+        3,
+        3
+      ],
+      "files": 1,
+      "definitions": 2,
+      "changes": 1
+    }
+  ],
+  "blocks": [
+    {
+      "path": "s.py",
+      "address": "s.py",
+      "drawn": "present",
+      "now": null,
+      "at": [
+        0,
+        0,
+        3,
+        3
+      ],
+      "language": "python",
+      "shape": "259c1093dfede741d51d885d20097e264e63640b3245cefbf2d37c52fd675981",
+      "change": null,
+      "definitions": 2,
+      "changes": 1,
+      "loud": 1,
+      "reach": null
+    }
+  ],
+  "buildings": [
+    {
+      "address": "s.py:f",
+      "drawn": "present",
+      "now": null,
+      "at": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "lot": false,
+      "kind": "function",
+      "shape": "052e369eb60930a3d9599fc3981b10ec00737c9f88926f6c90c1efaea47f44a0",
+      "change": "body_changed"
+    }
+  ],
+  "reach": null,
+  "lines": null
+}
+"#;
+
+    const CHAINS: &str = "def c():\n    return 1\n\n\
+                          def m1():\n    return c()\n\n\
+                          def m2():\n    return c()\n\n\
+                          def top():\n    return m1() + m2()\n\n\
+                          def p():\n    return q()\n\n\
+                          def q():\n    return p() + c()\n";
+
+    /// The index of "Chains": each name that calls refers to its definition (the `q`
+    /// that `p` calls is the first `q` of the file, before `def q`).
+    fn chains_index(text: &str) -> Vec<u8> {
+        FakeIndex::new(python(), &[("c.py", text)])
+            .refer(At("c.py", "c", 2), "c.py:c")
+            .refer(At("c.py", "c", 3), "c.py:c")
+            .refer(At("c.py", "m1", 2), "c.py:m1")
+            .refer(At("c.py", "m2", 2), "c.py:m2")
+            .refer(At("c.py", "q", 1), "c.py:q")
+            .refer(At("c.py", "p", 2), "c.py:p")
+            .refer(At("c.py", "c", 4), "c.py:c")
+            .scip()
+    }
+
+    #[test]
+    fn the_reach_names_the_one_before() {
+        let mut h = History::new();
+        let edited = CHAINS.replacen("return 1", "return 2", 1);
+        commit(&mut h, "one", &[("c.py", CHAINS)], chains_index(CHAINS));
+        commit(&mut h, "two", &[("c.py", &edited)], chains_index(&edited));
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let cause = &v["reach"]["causes"][0];
+        assert_eq!(cause["cause"], "c.py:c", "{}", v["reach"]);
+        assert_eq!(
+            cause["definitions"],
+            json!(["c.py:m1", "c.py:m2", "c.py:p", "c.py:q", "c.py:top"])
+        );
+        assert_eq!(
+            cause["through"],
+            json!(["c.py:c", "c.py:c", "c.py:q", "c.py:c", "c.py:m1"])
+        );
+    }
+
+    /// HEAD's `c.py`: `top` uses `m1`, which uses `c`.
+    const AT_HEAD: &str = "def c():\n    return 1\n\n\n\
+                           def m1():\n    return c()\n\n\n\
+                           def top():\n    return m1()\n";
+
+    /// `AT_HEAD` committed, the fake indexer giving its index.
+    fn at_head() -> History {
+        let mut h = History::new();
+        let index = FakeIndex::new(python(), &[("c.py", AT_HEAD)])
+            .refer(At("c.py", "c", 2), "c.py:c")
+            .refer(At("c.py", "m1", 2), "c.py:m1")
+            .scip();
+        commit(&mut h, "one", &[("c.py", AT_HEAD)], index);
+        h
+    }
+
+    /// Each non-null `through` of each cause is the cause itself or one of the
+    /// definitions under it.
+    fn every_before_is_under_its_cause(reach: &Value) {
+        for cause in reach["causes"].as_array().unwrap() {
+            let definitions = cause["definitions"].as_array().unwrap();
+            for before in cause["through"].as_array().unwrap() {
+                assert!(
+                    before.is_null() || *before == cause["cause"] || definitions.contains(before),
+                    "{before} in {cause}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_one_before_a_renamed_definition_has_its_new_address() {
+        let h = at_head();
+        h.write(
+            "c.py",
+            AT_HEAD.replace("return 1", "return 2").replace("m1", "m9"),
+        );
+        let v = city(&h, &["--deps"]);
+        let reach = &v["reach"];
+        let cause = reach["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["cause"] == "c.py:c")
+            .unwrap_or_else(|| panic!("no cause c.py:c: {reach}"));
+        let definitions = cause["definitions"].as_array().unwrap();
+        let at = definitions
+            .iter()
+            .position(|d| d == "c.py:top")
+            .unwrap_or_else(|| panic!("c.py:top is under no cause: {reach}"));
+        assert_eq!(cause["through"][at], "c.py:m9", "{reach}");
+        every_before_is_under_its_cause(reach);
+    }
+
+    /// A method's body long enough that an edit of one line keeps it the same
+    /// definition.
+    const LONG: &str = "        a = 1\n        b = 2\n        d = 3\n        return a + b + d\n";
+
+    #[test]
+    fn a_direct_user_of_a_renamed_cause_is_reached_through_its_new_address() {
+        // HEAD: `top` uses `c`. The folder edits `c`'s body and renames it `c9`, `top`
+        // calling `c9`: `top`'s own text changed, so it is a change of its own and is
+        // listed under no cause; `c9` reaches nothing else.
+        let head = "def c():\n    a = 1\n    b = 2\n    d = 3\n    return a + b + d\n\n\n\
+                    def top():\n    return c()\n";
+        let mut h = History::new();
+        let index = FakeIndex::new(python(), &[("c.py", head)])
+            .refer(At("c.py", "c", 2), "c.py:c")
+            .scip();
+        commit(&mut h, "one", &[("c.py", head)], index);
+        h.write(
+            "c.py",
+            head.replace("d = 3", "d = 4").replace("c()", "c9()"),
+        );
+        let v = city(&h, &["--deps"]);
+        let changes: Vec<(&str, &str)> = v["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["address"].as_str().unwrap(),
+                    c["change"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                ("c.py:c9", "body_changed"),
+                ("c.py:top", "identifiers_changed")
+            ],
+            "{v}"
+        );
+        assert_eq!(v["changes"][0]["from"], "c.py:c");
+        let reach = &v["reach"];
+        assert_eq!(reach["causes"], json!([]), "{reach}");
+        assert_eq!(reach["cannot_speak_for"], json!([]), "{reach}");
+        assert_eq!(reach["total"], 0, "{reach}");
+
+        // A user that does not write the cause's name: `top` calls `m` on what it is
+        // given, and the folder renames `m`'s class, so `m`'s address changes with its
+        // body while `top` stays as it was. `top` uses the cause itself, and the one
+        // before it is the cause, at its new address.
+        let head = format!("class K:\n    def m(self):\n{LONG}\n\ndef top(x):\n    return x.m()\n");
+        let mut h = History::new();
+        let index = FakeIndex::new(python(), &[("c.py", &head)])
+            .refer(At("c.py", "m", 2), "c.py:K.m")
+            .local(At("c.py", "self", 1), 1)
+            .local(At("c.py", "x", 1), 2)
+            .local(At("c.py", "x", 2), 2)
+            .scip();
+        commit(&mut h, "one", &[("c.py", &head)], index);
+        h.write(
+            "c.py",
+            head.replace("d = 3", "d = 4")
+                .replace("class K", "class K9"),
+        );
+        let v = city(&h, &["--deps"]);
+        let reach = &v["reach"];
+        assert_eq!(
+            reach["causes"],
+            json!([{
+                "cause": "c.py:K9.m",
+                "definitions": ["c.py:top"],
+                "direct": ["c.py:top"],
+                "direct_elsewhere": 0,
+                "through": ["c.py:K9.m"]
+            }]),
+            "{reach}"
+        );
+        every_before_is_under_its_cause(reach);
+        assert_eq!(v["lines"], Value::Null);
+    }
+}
