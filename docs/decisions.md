@@ -851,7 +851,7 @@ The owner decided two things:
   printed description was 2.03 times its size before, over
   the plan's limit of twice; and `city --deps` on httpx was 12 to 15 per cent slower on
   a repeat, over the limit of a tenth. With each row on one line the large description
-  is 1.37 times its size before, and the small one 1.10 times. The page carries the
+  is 1.37 times its size before, and the small one about 1.1 times. The page carries the
   description compactly, as before.
 
 The design's calls, approved with it:
@@ -891,8 +891,9 @@ The plan's calls, for the owner to check:
    parents' holds them.
 4. An import of a module is a line to that module's file. A star import names its
    module and nothing more. The second name of `f as g` names nothing.
-5. A decorator is not a call in the Python data: in `@d` the name `d` is `other`. The
-   data file can be widened later without touching the engine.
+5. A decorator is not a call in the Python data: in `@d` the name `d` is `other`. In
+   `@d(x)` the name `d` is called, and is a `call`. The data file can be widened later
+   without touching the engine.
 6. The design's second file, for lines too large to open at once, is not built. If the
    description or the speed failed the checkpoint, the build was to stop and the
    figures go to the owner, as they did (above).
@@ -911,10 +912,11 @@ Made during the build, beyond the design and the plan, and not confirmed by the 
   speed was still over, and the printing was not why: one `city --deps` of two commits
   started the indexer program three times only to ask its version (twice before this
   piece). Now a command finds an indexer and asks its version once, for every command
-  with the dependency half, not only `city`; no answer changes. The live city finds
+  with the dependency half, not only `city`; a command over several revisions asks it
+  once for the whole command. No answer changes. The live city finds
   them again for each answer, so an indexer installed or upgraded while it watches is
   seen at the next refresh. After it `city --deps` on httpx is about a tenth faster than
-  before this piece, and on Django within one per cent.
+  before this piece, and on Django about one per cent slower.
 - **The lines of a HEAD are not kept,** against the design's words ("worked out once
   and kept"): each answer works them out from the kept table, as the plan's call 10
   says. Measured after the folder had lines, a refresh of the live city on Django went
@@ -942,6 +944,20 @@ Made during the build, beyond the design and the plan, and not confirmed by the 
   page to name another origin keeps its whole list, and takes that word out of the
   page's text in exactly two forms first (a whole quoted string, and the whole text of
   an element). The words are the owner's to change.
+- **When the page says what a thing uses is not known.** A present thing's uses are not
+  known when it is in `not_yet`, or when the reach marks its file's block not known and
+  no row of `between` starts at that block or at any building of its file. For such a
+  thing the panel says `What it uses is not known.` (or, for one in `not_yet` the folder
+  added, `It has no lines until it is committed.`), and its count leaves off how many
+  lines go out. So a thing of a file whose language has no dependency half is not shown
+  as using nothing; a file the reach left out only to match the earlier commit, which
+  keeps its rows, is counted as any other.
+- **One step of a chain is not a row.** The walks of the reach keep a step between two
+  parts of one definition, such as a setter whose decorator names the getter, while the
+  lines leave such a pair out. So a setter listed under its getter has `through` the
+  getter, and that step is no row of `between`. The reach is not changed and no row is
+  added; the proof on httpx allows this step, and only this one, not to be a row, and
+  counts it.
 - **Existing tests changed beyond the two the plan names:** the pinned hash of the
   table's encoding, pinned again when the version moved, as its comment says to; the
   expected values that compare a whole cause gained `through`, and two counts of keys

@@ -1430,9 +1430,9 @@ either revision exits with code 2 and `leyline: no file read at A or B matches P
 - `--out DIR`: where the two files go, relative to the current directory. It cannot be
   given with `--json` (exit code 2, as for any arguments that cannot be parsed).
 - `--json`: the description is written on stdout, and no file is written.
-- `--deps`: also says what uses what changed; see "Reach" below. `--indexer-budget
-  SECONDS` is as for `diff`: a whole number of 1 or more, default 600, and it matters only
-  with `--deps`.
+- `--deps`: also says what uses what changed; see "Reach" and "Lines" below.
+  `--indexer-budget SECONDS` is as for `diff`: a whole number of 1 or more, default 600,
+  and it matters only with `--deps`.
 - `--no-code`: the code of the changes is left out: the description has no key `code`,
   and its last note says so (see "The notes" below). No file's text is read for it.
 - `--code-limit BYTES`: the most bytes the code may hold, counted as the bytes of the
@@ -1795,12 +1795,16 @@ asked, exit code 1: `leyline: --deps at the working folder is answered only from
   drawn). It is the definition before it in the walk that put it under the cause: that
   walk goes out from the cause one step at a time, and each definition first reached at a
   step has before it a definition of the step before that it uses and that the walk
-  passes through, of several the one whose address is the smaller, by bytes. So a
-  `direct` one has the cause, and following `through` from any definition, while each
-  is drawn, arrives at the cause through definitions listed under it. A module is never
-  a step: it can be reached, but nothing is reached through it. The walk is the one that
-  finds `definitions`, so the chain is a shortest one among them; it can be longer than
-  the one `reach A B` gives, which has none of the walk's limits. A cause is listed when
+  passes through, of several the one whose address is the smaller, by bytes (at the
+  working folder, the addresses compared are HEAD's). So a `direct` one has the cause,
+  and following `through` from any definition, while each is drawn, arrives at the cause
+  through definitions listed under it. A module is never a step: it can be reached, but
+  nothing is reached through it. A step between two parts of one definition is kept,
+  such as a setter whose decorator names the getter: listed under the getter, the setter
+  has `through` the getter. It is the one step that is no row of `lines` (see "Lines").
+  The walk is the one that finds `definitions`, so the chain is a shortest one among
+  them; it can be longer than the one `reach A B` gives, which has none of the walk's
+  limits. A cause is listed when
   it keeps a definition or `direct_elsewhere` is above 0; a cause whose only users are
   not kept and use it only through others is left out. `unattributed`: likewise, those of
   `through_dependency.unattributed`. `cannot_speak_for`: likewise for what the answer
@@ -1874,14 +1878,18 @@ A language whose data says nothing of calls and bases has only `import` and `oth
 - A name settled to several definitions gives a line to each.
 - There is no line from a definition to itself, nor between two parts of one
   definition: two addresses that are the same once the ordinal (`#` and digits at the
-  end) is taken off, such as a property and its setter.
+  end) is taken off, such as a property and its setter. So a step of a chain between
+  two parts of one definition (see `through` in "Reach") is no row; every other step of
+  a chain is one.
 - A name that was not followed gives no line. It is counted on its definition in
   `unfollowed`: a name the index says nothing at, one whose every definition was turned
   away, and one whose definition was not read. A name of something outside the
   repository is neither a line nor counted.
-- So the lines into a definition whose `uses` is above 0 start at exactly the
-  definitions of the `answer` of `users` for it, itself left out, and those whose `uses`
-  is 0 and whose `implied` is above 0 at exactly those of its `implied`.
+- So, taking each end's address with the ordinals off and leaving out the lines from
+  the definition's own parts, the lines into a definition (into any of its parts) whose
+  own `uses` is above 0 start at exactly the definitions of the `answer` of `users` for
+  it, itself left out, and those whose own `uses` is 0 and whose `implied` is above 0 at
+  exactly those of its `implied`.
 
 Between two commits the lines are the later commit's: the lines of `B`'s table
 of names (see [`store.md`](store.md)), as the reach is worked out at `B`. The table is
@@ -1890,7 +1898,8 @@ half only to match `A` (see `diff`) keeps its rows: they are settled uses of `B`
 block may still be `not_known`, since the reach needs both ends. At the working folder,
 HEAD's, as the reach is (`uses_at_head`): no indexer runs on the folder. Each end of a
 line of HEAD is written at the definition's address in the folder, the new one when the
-folder renamed or moved it, and a line with an end the folder removed is left out. The
+folder renamed or moved it, and a line with an end the folder removed is left out and
+not counted in `left_out`. The
 lines are worked out from the kept table at each answer; they are not stored.
 
 `lines` is an object with these keys, in this order:
@@ -1908,7 +1917,9 @@ lines are worked out from the kept table at each answer; they are not stored.
   `blocks`). `areas` has the sum for each such pair where at least one is a district; a
   pair of two blocks is already in `files`. So two folders side by side in one folder
   have a sum; two folders that are not side by side have none of their own, and their
-  parents' holds them. No row whose numbers are all 0. Sorted by the four numbers.
+  parents' holds them. When the district on one side is not drawn, the pair has no row:
+  the line is still in `between` and `files`, and `left_out` does not count it. No row
+  whose numbers are all 0. Sorted by the four numbers.
 - `left_out`: how many lines have an end that is not a present thing drawn. With a
   `PATH`, these are the lines that leave what is drawn.
 - `unfollowed`: `[thing, count]` for each present thing drawn with names not followed,
@@ -1929,8 +1940,9 @@ the folder changed (the diff gives it as `body_changed` or `identifiers_changed`
 that the reach lists in `cannot_speak_for`. So every definition of a file that does not
 parse in the folder is there when it starts a row, since the reach cannot speak for any
 of them, and so is one the folder did not touch that writes the name of a definition the
-folder added. The lines of a definition named are drawn all the same: they are HEAD's.
-A changed definition that starts no row is not named.
+folder added, since the reach lists it in `cannot_speak_for`. The lines of a definition
+named are drawn all the same: they are HEAD's. A changed definition that starts no row
+is not named.
 
 `not_yet` holds three kinds of thing. In each, what the thing uses is not known; it is
 not a thing that uses nothing.
