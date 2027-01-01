@@ -69,6 +69,13 @@ pub struct DefNames {
     /// The names the index says are a module's symbol ([`What::Module`]), whatever
     /// they were given, by start.
     pub module_symbols: Vec<Range<usize>>,
+    /// Each name inside a node that binds names ([`Use::Binds`]), by start, with what it
+    /// names, sorted, each once: for a symbol the index defines in the tree, the
+    /// definitions a name outside such a node would refer to, without the members only
+    /// implied by their container; for a module's symbol, the module of the file the
+    /// statement means there, as [`module_references`] gives it, when that file is among
+    /// those given; else nothing. The second name of an import alias names nothing.
+    pub bound: Vec<(Range<usize>, Vec<DefId>)>,
     /// How many names, written or hidden, outside the nodes that bind (design 8.9): a
     /// name inside an import is never unresolved, so counting it would flatter the share
     /// resolved.
@@ -341,7 +348,7 @@ fn build<'a>(
         files, &order, &first, &by_path, &of_files, &imports, &targets,
     );
     let mut classified = Classified::new(defs.len());
-    for ((&f, (_, aliases)), imports) in order.iter().zip(&of_files).zip(&imports) {
+    for ((&f, (statements, aliases)), imports) in order.iter().zip(&of_files).zip(&imports) {
         let file = files[f];
         let at: &[NameAt] = by_path.get(file.path).copied().unwrap_or_default();
         let source = file.parsed.source();
@@ -353,6 +360,7 @@ fn build<'a>(
             path: file.path,
             source,
             aliases,
+            alias_leaves: alias_leaves(statements),
             imports,
             module: first[file.path],
             separator: separator_bytes,
@@ -645,6 +653,16 @@ pub(crate) fn alias_pairs<'s>(groups: &[Vec<Range<usize>>], source: &'s [u8]) ->
     pairs
 }
 
+/// The ranges of the alias leaves of `statements` (`g` in `from a import f as g`).
+fn alias_leaves(statements: &[ImportStatement]) -> BTreeSet<(usize, usize)> {
+    statements
+        .iter()
+        .flat_map(|s| &s.imported)
+        .filter_map(|imported| imported.alias.as_ref())
+        .map(|alias| (alias.start, alias.end))
+        .collect()
+}
+
 /// What one file gives the classification of its definitions' names.
 struct FileContext<'c, 'a> {
     /// What the index says by position in the file.
@@ -655,6 +673,8 @@ struct FileContext<'c, 'a> {
     source: &'a [u8],
     /// The file's import aliases.
     aliases: &'c AliasPairs<'a>,
+    /// The ranges of the alias leaves of the file's import statements.
+    alias_leaves: BTreeSet<(usize, usize)>,
     /// What the file's import statements name.
     imports: &'c Imports<'c>,
     /// The id of the file's module.
@@ -807,6 +827,7 @@ fn classify<'a>(
             hidden_at: Vec::new(),
             turned_away: Vec::new(),
             module_symbols: Vec::new(),
+            bound: Vec::new(),
             names: 0,
             unresolved: 0,
             distrusted: 0,
@@ -877,6 +898,8 @@ impl DefClassifier<'_, '_> {
         let mut turned_away: Vec<DefId> = Vec::new();
         let mut module_without_file = false;
         let u = if name.binds {
+            let bound = self.bound_to(name, text);
+            self.out.bound.push((name.range.clone(), bound));
             Use::Binds
         } else {
             match name_at(file.at, &name.range) {
@@ -918,6 +941,35 @@ impl DefClassifier<'_, '_> {
             }
         };
         (u, turned_away, module_without_file)
+    }
+
+    /// What a name inside a node that binds names names ([`DefNames::bound`]), by what
+    /// the index says at it. It records nothing: what the name is stays [`Use::Binds`].
+    fn bound_to(&self, name: &Name, text: &[u8]) -> Vec<DefId> {
+        let (file, targets) = (self.file, self.targets);
+        if file
+            .alias_leaves
+            .contains(&(name.range.start, name.range.end))
+        {
+            return Vec::new();
+        }
+        match name_at(file.at, &name.range) {
+            Some(What::Defined(places)) => {
+                let (found, _) = targets.found(places, text, file.aliases);
+                found.into_iter().collect()
+            }
+            // The file rule 1 gives at the name, as `module_references` has it.
+            Some(What::Module {
+                name: n, defined, ..
+            }) => {
+                let found = match file.imports.at(&name.range) {
+                    Some(named) => targets.resolved(&named, n, defined, file.path),
+                    None => targets.defined_modules(defined),
+                };
+                found.first().copied().into_iter().collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Looks the name up in a module's exports when the index got it wrong (design 6.2);

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sorcerer_leyline_deps::domain::graph::DefId;
+use sorcerer_leyline_deps::domain::kinds::Kind;
 use sorcerer_leyline_deps::domain::lists::without_ordinals;
 use sorcerer_leyline_deps::domain::places::{Places, Settled, TextId};
 use sorcerer_leyline_history::domain::def_at::DefAt;
@@ -238,7 +239,9 @@ pub(crate) fn whole_words<'t>(text: &'t str, word: &'t str) -> impl Iterator<Ite
 
 /// The names of the definitions of `places` that `w` gives as removed in the working
 /// folder are taken as written nowhere: the removed definition is left out of the
-/// table, and a name that resolves to it from elsewhere still resolves to it.
+/// table, and a name that resolves to it from elsewhere still resolves to it. Each such
+/// name binds, as a name inside an import does: its kind is an import, and it names
+/// nothing.
 pub(crate) fn leave_out_removed(places: &mut Places, w: &Worktree) {
     let removed: Vec<bool> = places
         .defs
@@ -251,6 +254,8 @@ pub(crate) fn leave_out_removed(places: &mut Places, w: &Worktree) {
     for name in &mut places.names {
         if removed[name.def as usize] {
             name.what = Settled::Binds;
+            name.kind = Kind::Import;
+            name.bound.clear();
         }
     }
 }

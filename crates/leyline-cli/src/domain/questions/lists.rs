@@ -370,6 +370,7 @@ mod tests {
             follows: None,
             what,
             kind: Kind::Other,
+            bound: Vec::new(),
         };
         Places {
             texts: vec![String::new()],

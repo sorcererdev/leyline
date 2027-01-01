@@ -418,6 +418,6 @@ fn the_encoding_of_a_fixed_tree_is_pinned() {
     let hash = blake3::hash(&p.encode()).to_hex().to_string();
     assert_eq!(
         hash,
-        "85e8af1adb91cd9f537686047e54773a24d6cc72d9018261332f1f284e8396a7"
+        "0240d08bbd81cad4c1d337de8ca2c96c453844be33645f79f0a1c5fd603232d5"
     );
 }

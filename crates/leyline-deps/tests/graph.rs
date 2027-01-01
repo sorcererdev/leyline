@@ -1486,3 +1486,95 @@ fn a_name_after_the_separator_behind_a_call_is_not_bare() {
     );
     assert_eq!((g.recovered, g.recovered_bare), (0, 0));
 }
+
+/// A definition of the tree "Kinds" as its graph has it: its address, what it uses and
+/// what uses it, by address, and its written names.
+type KindsRow = (
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+    Vec<(Range<usize>, Use)>,
+);
+
+/// The tree "Kinds" (`tests/kinds.rs`): what the names inside its import statement name
+/// moves nothing else of its graph.
+#[test]
+fn binding_changes_no_use_and_no_meaning() {
+    let a = "class Base:\n    def __init__(self):\n        pass\n\n\
+             def f():\n    return 1\n";
+    let b = "from a import Base, f\n\n\
+             class Sub(Base):\n    def run(self):\n        f()\n        return f\n\n\
+             def make():\n    g()\n    return Base()\n";
+    let tree = [("a.py", a), ("b.py", b)];
+    let fake = FakeIndex::new(python(), &tree)
+        .module(At("b.py", "a", 1), "a")
+        .refer(At("b.py", "Base", 1), "a.py:Base")
+        .refer(At("b.py", "f", 1), "a.py:f")
+        .refer(At("b.py", "Base", 2), "a.py:Base")
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .refer(At("b.py", "f", 3), "a.py:f")
+        .refer(At("b.py", "Base", 3), "a.py:Base")
+        .local(At("a.py", "self", 1), 1)
+        .local(At("b.py", "self", 1), 1);
+    let g = graph_all(&tree, &fake);
+    // Taken from the graph as it was built before the names inside import statements
+    // were looked up, each checked against the tree by hand.
+    let (base, init, f) = (
+        id(&g, "a.py:Base"),
+        id(&g, "a.py:Base.__init__"),
+        id(&g, "a.py:f"),
+    );
+    let expected: [KindsRow; 8] = [
+        ("a.py", &[], &[], vec![]),
+        ("a.py:Base", &[], &["b.py:Sub", "b.py:make"], vec![]),
+        (
+            "a.py:Base.__init__",
+            &[],
+            &["b.py:Sub", "b.py:make"],
+            vec![(29..33, Use::Local(1))],
+        ),
+        ("a.py:f", &[], &["b.py:Sub.run"], vec![]),
+        (
+            "b.py",
+            &[],
+            &[],
+            vec![
+                (5..6, Use::Binds),
+                (14..18, Use::Binds),
+                (20..21, Use::Binds),
+            ],
+        ),
+        (
+            "b.py:Sub",
+            &["a.py:Base", "a.py:Base.__init__"],
+            &[],
+            vec![(33..37, Use::Defs(vec![base, init]))],
+        ),
+        (
+            "b.py:Sub.run",
+            &["a.py:f"],
+            &[],
+            vec![
+                (52..56, Use::Local(1)),
+                (67..68, Use::Defs(vec![f])),
+                (86..87, Use::Defs(vec![f])),
+            ],
+        ),
+        (
+            "b.py:make",
+            &["a.py:Base", "a.py:Base.__init__"],
+            &[],
+            vec![
+                (105..106, Use::Unresolved),
+                (120..124, Use::Defs(vec![base, init])),
+            ],
+        ),
+    ];
+    assert_eq!(g.defs.len(), expected.len());
+    for (d, (address, to, from, written)) in expected.into_iter().enumerate() {
+        assert_eq!(g.defs[d].address, address);
+        assert_eq!(uses(&g, address), strings(to), "{address}");
+        assert_eq!(used_by(&g, address), strings(from), "{address}");
+        assert_eq!(g.names[d].written, written, "{address}");
+    }
+}

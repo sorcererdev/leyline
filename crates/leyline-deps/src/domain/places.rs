@@ -19,7 +19,7 @@ use super::tree::NotCovered;
 /// The first byte of an encoding of [`Places`]: which encoding it is. A kept table is
 /// read without deriving it again, so this moves with any change to what the graph or
 /// the table compute for the same files, not only with a change to the encoding.
-pub const PLACES_VERSION: u32 = 2;
+pub const PLACES_VERSION: u32 = 3;
 
 /// A text of [`Places::texts`].
 pub type TextId = u32;
@@ -87,6 +87,9 @@ pub struct PlacedName {
     /// [`Kind::Import`] when `what` is [`Settled::Binds`], else what [`kinds_of`] says
     /// at `start`, else [`Kind::Other`].
     pub kind: Kind,
+    /// What it names when `what` is [`Settled::Binds`] (`DefNames::bound`): sorted, each
+    /// once; empty in a file the indexer was not shown, and for any other `what`.
+    pub bound: Vec<DefId>,
 }
 
 /// What a name is.
@@ -114,8 +117,9 @@ pub enum Settled {
     FileNotCovered,
 }
 
-/// Each file's names as they are found: start, end, definition and what it is.
-type Found = Vec<Vec<(Range<usize>, DefId, Settled)>>;
+/// Each file's names as they are found: start, end, definition, what it is and, when it
+/// binds, what it names.
+type Found = Vec<Vec<(Range<usize>, DefId, Settled, Vec<DefId>)>>;
 
 /// Each text once, by first use.
 #[derive(Default)]
@@ -247,8 +251,7 @@ fn def_table(
 
 /// The names of the definitions of the graph, by file, in the order the graph lists them.
 fn names_of_defs(files: &[TreeFile], graph: &Graph) -> Found {
-    // Each file's names, as they are found: start, end, definition and what it is.
-    let mut found: Vec<Vec<(Range<usize>, DefId, Settled)>> = vec![Vec::new(); files.len()];
+    let mut found: Found = vec![Vec::new(); files.len()];
     for (d, (def, names)) in graph.defs.iter().zip(&graph.names).enumerate() {
         let written = names.written.iter().map(|(range, u)| (range, u));
         let hidden = names.hidden_at.iter().zip(&names.hidden);
@@ -263,8 +266,12 @@ fn names_of_defs(files: &[TreeFile], graph: &Graph) -> Found {
                 .ok()
                 .map(|i| &names.turned_away[i])
                 .filter(|(r, _)| r == range);
+            let mut bound = Vec::new();
             let what = match u {
-                Use::Binds => Settled::Binds,
+                Use::Binds => {
+                    bound = bound_at(&names.bound, range);
+                    Settled::Binds
+                }
                 Use::Defs(ids) => Settled::Defs(ids.clone()),
                 Use::Local(_) => Settled::Local,
                 Use::Outside(_) => Settled::Outside {
@@ -276,10 +283,22 @@ fn names_of_defs(files: &[TreeFile], graph: &Graph) -> Found {
                     None => Settled::Unresolved,
                 },
             };
-            found[def.file as usize].push((range.clone(), d as DefId, what));
+            found[def.file as usize].push((range.clone(), d as DefId, what, bound));
         }
     }
     found
+}
+
+/// What the name at `range` names by `bound`, a graph's `DefNames::bound`; nothing
+/// when the name is not there.
+fn bound_at(bound: &[(Range<usize>, Vec<DefId>)], range: &Range<usize>) -> Vec<DefId> {
+    bound
+        .binary_search_by_key(&range.start, |(r, _)| r.start)
+        .ok()
+        .map(|i| &bound[i])
+        .filter(|(r, _)| r == range)
+        .map(|(_, ids)| ids.clone())
+        .unwrap_or_default()
 }
 
 /// Adds to `found` the names of the index that are no name of any definition.
@@ -300,7 +319,12 @@ fn names_on_no_name(
             continue;
         }
         let owner = files[f].parsed.owner_of(range.start).unwrap_or(0);
-        found[f].push((range.clone(), module + owner as DefId, Settled::OnNoName));
+        found[f].push((
+            range.clone(),
+            module + owner as DefId,
+            Settled::OnNoName,
+            Vec::new(),
+        ));
     }
 }
 
@@ -322,11 +346,11 @@ fn name_table(
         let kinds = kinds_of(files[f].parsed, rules.calls, rules.bases)?;
         let covered = places_files[by_path[f] as usize].not_covered.is_none();
         let mut of_file = std::mem::take(&mut found[f]);
-        of_file.sort_by_key(|(range, _, _)| (range.start, range.end));
+        of_file.sort_by_key(|(range, _, _, _)| (range.start, range.end));
         // The index in `names` of each name of the file, by where it ends.
         let mut by_end: BTreeMap<usize, u32> = BTreeMap::new();
         let (mut line, mut counted) = (1u32, 0usize);
-        for (range, def, what) in of_file {
+        for (range, def, what, bound) in of_file {
             line += source[counted..range.start]
                 .iter()
                 .filter(|&&b| b == b'\n')
@@ -346,6 +370,11 @@ fn name_table(
                 Settled::Binds => Kind::Import,
                 _ => kinds.get(&range.start).copied().unwrap_or(Kind::Other),
             };
+            // In a file the indexer was not shown, what the index says is not taken.
+            let bound = match covered {
+                true => bound,
+                false => Vec::new(),
+            };
             by_end.insert(range.end, names.len() as u32);
             names.push(PlacedName {
                 def,
@@ -356,6 +385,7 @@ fn name_table(
                 follows,
                 what,
                 kind,
+                bound,
             });
         }
     }
@@ -442,6 +472,7 @@ impl Places {
                 Kind::Inherits => 2,
                 Kind::Other => 3,
             });
+            put_ids(&mut out, &name.bound);
         }
         put(&mut out, self.unread.len() as u64);
         for path in &self.unread {
@@ -521,6 +552,7 @@ impl Places {
             }
             let what = r.settled(def_count)?;
             let kind = r.kind()?;
+            let bound = r.ids(def_count)?;
             names.push(PlacedName {
                 def,
                 line,
@@ -530,6 +562,7 @@ impl Places {
                 follows,
                 what,
                 kind,
+                bound,
             });
         }
         let mut unread = Vec::new();

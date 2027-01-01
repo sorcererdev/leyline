@@ -4,9 +4,9 @@
 mod common;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
-use sorcerer_leyline_deps::{Kind, Places, Rules, Settled};
+use sorcerer_leyline_deps::{Kind, NotCovered, Places, Rules, Settled};
 
-use common::{def_id, name_index, places_all, places_with, python, rules};
+use common::{def_id, graph_and_places, name_index, places_all, places_with, python, rules};
 
 const A: &str = "class Base:\n    def __init__(self):\n        pass\n\n\
                  def f():\n    return 1\n";
@@ -118,4 +118,80 @@ fn a_table_is_the_same_after_encode_and_decode() {
         assert!(p.names.iter().any(|name| name.kind == kind), "{kind:?}");
     }
     assert_eq!(Places::decode(&p.encode()).unwrap(), p);
+}
+
+/// What the name of `path` at the `n`th place `text` occurs names, if it binds: the
+/// addresses of its `bound`.
+fn bound(p: &Places, tree: &[(&str, &str)], path: &str, text: &str, n: usize) -> Vec<String> {
+    let name = &p.names[name_index(p, tree, path, text, n)];
+    assert_eq!(name.what, Settled::Binds, "{text} #{n}");
+    name.bound
+        .iter()
+        .map(|&d| p.defs[d as usize].address.clone())
+        .collect()
+}
+
+#[test]
+fn an_imported_name_is_bound_to_its_definition() {
+    let (tree, fake) = kinds();
+    let p = places_all(&tree, &fake);
+    // Not the class's implied `__init__`, which a use of `Base` refers to as well.
+    assert_eq!(bound(&p, &tree, "b.py", "Base", 1), ["a.py:Base"]);
+    assert_eq!(bound(&p, &tree, "b.py", "f", 1), ["a.py:f"]);
+    assert!(
+        p.names
+            .iter()
+            .all(|name| name.bound.is_empty() || name.what == Settled::Binds)
+    );
+    // In a file the indexer was not shown, a name that binds names nothing.
+    let why = NotCovered {
+        path: "b.py".to_string(),
+        why: "too large".to_string(),
+    };
+    let p = graph_and_places(&tree, &fake, &["a.py", "b.py"], &[why], &[]).1;
+    assert_eq!(at(&p, &tree, "b.py", "Base", 1).0, Settled::Binds);
+    assert!(p.names.iter().all(|name| name.bound.is_empty()));
+}
+
+#[test]
+fn an_imported_module_is_bound_to_its_file() {
+    let (tree, fake) = kinds();
+    let p = places_all(&tree, &fake);
+    assert_eq!(bound(&p, &tree, "b.py", "a", 1), ["a.py"]);
+    // The module's file not read: nothing.
+    let p = graph_and_places(&tree, &fake, &["b.py"], &[], &[]).1;
+    assert!(bound(&p, &tree, "b.py", "a", 1).is_empty());
+}
+
+#[test]
+fn the_second_name_of_an_alias_is_bound_to_nothing() {
+    let tree = [("a.py", A), ("b.py", "from a import f as g\n\ng()\n")];
+    let fake = FakeIndex::new(python(), &tree)
+        .module(At("b.py", "a", 1), "a")
+        .refer(At("b.py", "f", 1), "a.py:f")
+        .refer(At("b.py", "g", 1), "a.py:f")
+        .refer(At("b.py", "g", 2), "a.py:f")
+        .local(At("a.py", "self", 1), 1);
+    let p = places_all(&tree, &fake);
+    assert_eq!(bound(&p, &tree, "b.py", "f", 1), ["a.py:f"]);
+    assert!(bound(&p, &tree, "b.py", "g", 1).is_empty());
+    // The use of the alias is settled as before.
+    let g = def_id(&p, "a.py:f");
+    assert_eq!(at(&p, &tree, "b.py", "g", 2).0, Settled::Defs(vec![g]));
+}
+
+#[test]
+fn a_star_import_binds_only_its_module() {
+    let tree = [("a.py", A), ("b.py", "from a import *\n")];
+    let fake = FakeIndex::new(python(), &tree)
+        .module(At("b.py", "a", 1), "a")
+        .local(At("a.py", "self", 1), 1);
+    let p = places_all(&tree, &fake);
+    let binds: Vec<_> = p
+        .names
+        .iter()
+        .filter(|name| name.what == Settled::Binds)
+        .collect();
+    assert_eq!(binds.len(), 1);
+    assert_eq!(bound(&p, &tree, "b.py", "a", 1), ["a.py"]);
 }
