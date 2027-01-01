@@ -12,6 +12,7 @@ use common::{
     whole, with_sources,
 };
 use serde_json::Value;
+use sorcerer_leyline_city::domain::layout::{Line, Lines};
 use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, User, describe, page};
 
 const HARNESS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/page_script.js");
@@ -2693,4 +2694,872 @@ fn live_code_is_text() {
         serde_json::json!([["1", "", line]]),
         "{label}"
     );
+}
+
+// -------------------------------------------------------------------------------------
+// The lines the page is given: it draws the rows of the description's `lines` and the
+// steps of `through`, and adds no two numbers.
+
+/// A line from `from` to `to` with counts `[call, inherits, other, import, implied]`.
+fn line(from: &str, to: &str, counts: [u32; 5]) -> Line {
+    let [call, inherits, other, import, implied] = counts;
+    Line {
+        from: from.to_string(),
+        to: to.to_string(),
+        call,
+        inherits,
+        other,
+        import,
+        implied,
+    }
+}
+
+fn given_lines(between: Vec<Line>, unfollowed: &[(&str, u32)]) -> Lines {
+    Lines {
+        between,
+        unfollowed: unfollowed
+            .iter()
+            .map(|(address, n)| (address.to_string(), *n))
+            .collect(),
+        not_certain: Vec::new(),
+        not_yet: Vec::new(),
+    }
+}
+
+/// The definitions of the tree "Kinds", with `a` and `b` as the paths of its two files.
+/// Drawn, they are numbered: the blocks `a` 0 and `b` 1, then `Base` 2, `Base.__init__`
+/// 3, `f` 4, `Sub` 5, `Sub.run` 6 and `make` 7.
+fn kinds_defs(a: &str, b: &str) -> Vec<sorcerer_leyline_city::Def> {
+    let at = |path: &str, name: &str| format!("{path}:{name}");
+    vec![
+        module(a, 1),
+        def(&at(a, "Base"), Some(a), 10),
+        def(&at(a, "Base.__init__"), Some(&at(a, "Base")), 10),
+        def(&at(a, "f"), Some(a), 10),
+        module(b, 1),
+        def(&at(b, "Sub"), Some(b), 10),
+        def(&at(b, "Sub.run"), Some(&at(b, "Sub")), 10),
+        def(&at(b, "make"), Some(b), 10),
+    ]
+}
+
+/// The lines of the tree "Kinds": `b` imports `a`, `Base` and `f`; `Sub` inherits `Base`
+/// and implies `Base.__init__`; `Sub.run` calls `f` and names it otherwise; `make` calls
+/// `Base` and implies `Base.__init__`, and has `unfollowed` names not followed.
+fn kinds_lines(a: &str, b: &str, unfollowed: u32) -> Lines {
+    let at = |path: &str, name: &str| format!("{path}:{name}");
+    let (base, init, f) = (at(a, "Base"), at(a, "Base.__init__"), at(a, "f"));
+    let (sub, run, make) = (at(b, "Sub"), at(b, "Sub.run"), at(b, "make"));
+    given_lines(
+        vec![
+            line(b, a, [0, 0, 0, 1, 0]),
+            line(b, &base, [0, 0, 0, 1, 0]),
+            line(b, &f, [0, 0, 0, 1, 0]),
+            line(&sub, &base, [0, 1, 0, 0, 0]),
+            line(&sub, &init, [0, 0, 0, 0, 1]),
+            line(&run, &f, [1, 0, 1, 0, 0]),
+            line(&make, &base, [1, 0, 0, 0, 0]),
+            line(&make, &init, [0, 0, 0, 0, 1]),
+        ],
+        &[(&make, unfollowed)],
+    )
+}
+
+/// The tree "Kinds" with `lines`.
+fn kinds_with(lines: Option<Lines>) -> sorcerer_leyline_city::Description {
+    let defs = kinds_defs("a.py", "b.py");
+    let mut data = input(defs.clone(), defs, vec![]);
+    data.lines = lines;
+    describe(&data)
+}
+
+fn kinds() -> sorcerer_leyline_city::Description {
+    kinds_with(Some(kinds_lines("a.py", "b.py", 1)))
+}
+
+/// The harness's record of each action of `actions` on the page of `first`, which is
+/// given `give` by the actions that give. It ran to the end and wrote nothing to the
+/// console.
+fn lines_shown(
+    label: &str,
+    first: &sorcerer_leyline_city::Description,
+    give: &[Value],
+    actions: Value,
+) -> Vec<Value> {
+    let report = run_give(
+        label,
+        "lines_shown",
+        &page(first),
+        give,
+        serde_json::json!({ "actions": actions }),
+    );
+    check_console(label, &report);
+    report["lines_shown"].as_array().unwrap().clone()
+}
+
+/// Whether the texts of the selection in `record` include `line`.
+fn says(record: &Value, line: &str) -> bool {
+    strings(&record["selection"]).iter().any(|s| s == line)
+}
+
+#[test]
+fn from_far_the_page_draws_the_rows_of_areas() {
+    if !node_available() {
+        return;
+    }
+    // "Areas": the districts "", "app" and "pkg", the blocks app/b.py and pkg/a.py. One
+    // row of areas, from the district app (kind 0, number 1) to the district pkg (kind 0,
+    // number 2): uses 4, call 2, inherits 1, other 1, import 3.
+    let defs = kinds_defs("pkg/a.py", "app/b.py");
+    let mut data = input(defs.clone(), defs, vec![]);
+    data.lines = Some(kinds_lines("pkg/a.py", "app/b.py", 1));
+    let label = "from far: areas";
+    let records = lines_shown(
+        label,
+        &describe(&data),
+        &[],
+        serde_json::json!([
+            ["far"],
+            ["kind", "import"],
+            ["kind", "inherits"],
+            ["kind", "uses"],
+            ["near"]
+        ]),
+    );
+    assert_eq!(records[0]["level"], "blocks", "{label}");
+    assert_eq!(records[0]["kind_hidden"], false, "{label}");
+    assert_eq!(
+        records[0]["lines"],
+        serde_json::json!([["app", "pkg", 4]]),
+        "{label}"
+    );
+    assert_eq!(
+        records[1]["lines"],
+        serde_json::json!([["app", "pkg", 3]]),
+        "{label}"
+    );
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([["app", "pkg", 1]]),
+        "{label}"
+    );
+    assert_eq!(
+        records[3]["lines"],
+        serde_json::json!([["app", "pkg", 4]]),
+        "{label}"
+    );
+    // Nearer, with nothing chosen, no line of use.
+    assert_ne!(records[4]["level"], "blocks", "{label}");
+    assert_eq!(records[4]["lines"], serde_json::json!([]), "{label}");
+
+    // "Beside": main.py beside the folder pkg. One row, from the block main.py (kind 1,
+    // number 0) to the district pkg (kind 0, number 1), uses 1.
+    let defs = vec![
+        module("main.py", 1),
+        def("main.py:run", Some("main.py"), 10),
+        module("pkg/a.py", 1),
+        def("pkg/a.py:f", Some("pkg/a.py"), 10),
+    ];
+    let mut data = input(defs.clone(), defs, vec![]);
+    data.lines = Some(given_lines(
+        vec![line("main.py:run", "pkg/a.py:f", [1, 0, 0, 0, 0])],
+        &[],
+    ));
+    let label = "from far: beside";
+    let records = lines_shown(label, &describe(&data), &[], serde_json::json!([["far"]]));
+    assert_eq!(
+        records[0]["lines"],
+        serde_json::json!([["main.py", "pkg", 1]]),
+        "{label}"
+    );
+}
+
+#[test]
+fn a_chosen_file_draws_its_rows_of_files() {
+    if !node_available() {
+        return;
+    }
+    // "Kinds" has one row of files, from b.py (1) to a.py (0): uses 4, import 3.
+    let label = "a chosen file";
+    let records = lines_shown(
+        label,
+        &kinds(),
+        &[],
+        serde_json::json!([
+            ["far"],
+            ["select", "b.py"],
+            ["kind", "import"],
+            ["kind", "uses"],
+            ["select", "a.py"],
+            ["select", "b.py:make"]
+        ]),
+    );
+    assert_eq!(records[1]["level"], "blocks", "{label}");
+    assert_eq!(
+        records[1]["lines"],
+        serde_json::json!([["b.py", "a.py", 4]]),
+        "{label}"
+    );
+    assert!(
+        says(&records[1], "lines of uses: 0 in, 1 out"),
+        "{label}: {}",
+        records[1]
+    );
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([["b.py", "a.py", 3]]),
+        "{label}"
+    );
+    assert!(
+        says(&records[2], "lines of import: 0 in, 1 out"),
+        "{label}: {}",
+        records[2]
+    );
+    assert_eq!(
+        records[4]["lines"],
+        serde_json::json!([["b.py", "a.py", 4]]),
+        "{label}"
+    );
+    assert!(
+        says(&records[4], "lines of uses: 1 in, 0 out"),
+        "{label}: {}",
+        records[4]
+    );
+    // A building chosen from far draws no line: it is not drawn there.
+    assert_eq!(records[5]["lines"], serde_json::json!([]), "{label}");
+}
+
+#[test]
+fn a_chosen_building_draws_every_row_into_it_and_out_of_it() {
+    if !node_available() {
+        return;
+    }
+    let label = "a chosen building";
+    let records = lines_shown(
+        label,
+        &kinds(),
+        &[],
+        serde_json::json!([
+            ["near"],
+            ["select", "a.py:Base"],
+            ["select", "a.py:Base.__init__"],
+            ["select", "b.py:Sub.run"],
+            ["select", null]
+        ]),
+    );
+    assert_ne!(records[1]["level"], "blocks", "{label}");
+    // Into Base (2): [1, 2] has only an import, so no uses; [5, 2] and [7, 2] use it once.
+    assert_eq!(
+        records[1]["lines"],
+        serde_json::json!([["b.py:Sub", "a.py:Base", 1], ["b.py:make", "a.py:Base", 1]]),
+        "{label}"
+    );
+    assert!(
+        says(&records[1], "lines of uses: 2 in, 0 out"),
+        "{label}: {}",
+        records[1]
+    );
+    // Into Base.__init__ (3): two rows with only an implied use, drawn with that count;
+    // they are no line of uses.
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([
+            ["b.py:Sub", "a.py:Base.__init__", 1],
+            ["b.py:make", "a.py:Base.__init__", 1]
+        ]),
+        "{label}"
+    );
+    assert!(
+        says(&records[2], "lines of uses: 0 in, 0 out"),
+        "{label}: {}",
+        records[2]
+    );
+    // Out of Sub.run (6): [6, 4], uses 2.
+    assert_eq!(
+        records[3]["lines"],
+        serde_json::json!([["b.py:Sub.run", "a.py:f", 2]]),
+        "{label}"
+    );
+    assert_eq!(records[4]["lines"], serde_json::json!([]), "{label}");
+}
+
+#[test]
+fn the_control_shows_one_kind() {
+    if !node_available() {
+        return;
+    }
+    let label = "the control";
+    let records = lines_shown(
+        label,
+        &kinds(),
+        &[],
+        serde_json::json!([
+            ["near"],
+            ["select", "b.py"],
+            ["kind", "import"],
+            ["kind", "call"],
+            ["select", "b.py:Sub.run"],
+            ["kind", "other"],
+            ["kind", "inherits"],
+            ["select", "b.py:Sub"],
+            ["kind", "nothing"]
+        ]),
+    );
+    // Out of b.py (1) only imports: nothing of uses, the three rows of import.
+    assert_eq!(records[1]["lines"], serde_json::json!([]), "{label}");
+    assert_eq!(records[2]["answer"], true, "{label}");
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([
+            ["b.py", "a.py", 1],
+            ["b.py", "a.py:Base", 1],
+            ["b.py", "a.py:f", 1]
+        ]),
+        "{label}"
+    );
+    assert_eq!(records[3]["lines"], serde_json::json!([]), "{label}");
+    assert_eq!(
+        records[4]["lines"],
+        serde_json::json!([["b.py:Sub.run", "a.py:f", 1]]),
+        "{label}"
+    );
+    assert_eq!(
+        records[5]["lines"],
+        serde_json::json!([["b.py:Sub.run", "a.py:f", 1]]),
+        "{label}"
+    );
+    assert_eq!(records[6]["lines"], serde_json::json!([]), "{label}");
+    // Out of Sub (5): the row that inherits, and the row with only an implied use.
+    let sub = serde_json::json!([
+        ["b.py:Sub", "a.py:Base", 1],
+        ["b.py:Sub", "a.py:Base.__init__", 1]
+    ]);
+    assert_eq!(records[7]["lines"], sub, "{label}");
+    // A value that is none of the five is let be.
+    assert_eq!(records[8]["answer"], false, "{label}");
+    assert_eq!(records[8]["lines"], sub, "{label}");
+}
+
+/// The tree "Chains" in `c.py`: `m1`, `m2` and `q` call `c`, `top` calls `m1` and `m2`,
+/// `p` calls `q` and `q` calls `p`; `c` changed. `before` gives, for `m1`, `m2`, `p`,
+/// `q` and `top`, the definition each was reached through.
+fn chains(before: [&str; 5]) -> sorcerer_leyline_city::Description {
+    let at = |name: &str| format!("c.py:{name}");
+    let mut defs = vec![module("c.py", 1)];
+    for name in ["c", "m1", "m2", "top", "p", "q"] {
+        defs.push(def(&at(name), Some("c.py"), 10));
+    }
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![item("c.py:c", "body_changed", None)],
+    );
+    let users = ["m1", "m2", "p", "q", "top"]
+        .iter()
+        .zip(before)
+        .map(|(name, before)| User {
+            address: at(name),
+            direct: before == "c",
+            through: Some(at(before)),
+        })
+        .collect();
+    data.reach = Some(Reach {
+        basis: "meaning".to_string(),
+        causes: vec![(at("c"), users)],
+        ..Reach::default()
+    });
+    let call = [1, 0, 0, 0, 0];
+    data.lines = Some(given_lines(
+        vec![
+            line(&at("m1"), &at("c"), call),
+            line(&at("m2"), &at("c"), call),
+            line(&at("p"), &at("q"), call),
+            line(&at("q"), &at("c"), call),
+            line(&at("q"), &at("p"), call),
+            line(&at("top"), &at("m1"), call),
+            line(&at("top"), &at("m2"), call),
+        ],
+        &[],
+    ));
+    describe(&data)
+}
+
+#[test]
+fn a_chosen_reached_definition_draws_its_chain_to_the_cause() {
+    if !node_available() {
+        return;
+    }
+    let d = chains(["c", "c", "q", "c", "m1"]);
+    let cause = &serde_json::to_value(&d).unwrap()["reach"]["causes"][0];
+    assert_eq!(
+        cause["through"],
+        serde_json::json!(["c.py:c", "c.py:c", "c.py:q", "c.py:c", "c.py:m1"]),
+        "the fixture is as meant"
+    );
+    let label = "a chain to the cause";
+    let records = lines_shown(
+        label,
+        &d,
+        &[],
+        serde_json::json!([
+            ["near"],
+            ["select", "c.py:top"],
+            ["select", "c.py:q"],
+            ["select", "c.py:p"],
+            ["far"]
+        ]),
+    );
+    // The rows of top, then its chain: top through m1, m1 through the cause c. A step has
+    // no count.
+    assert_eq!(
+        records[1]["lines"],
+        serde_json::json!([
+            ["c.py:top", "c.py:m1", 1],
+            ["c.py:top", "c.py:m2", 1],
+            ["c.py:top", "c.py:m1", null],
+            ["c.py:m1", "c.py:c", null]
+        ]),
+        "{label}"
+    );
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([
+            ["c.py:p", "c.py:q", 1],
+            ["c.py:q", "c.py:c", 1],
+            ["c.py:q", "c.py:p", 1],
+            ["c.py:q", "c.py:c", null]
+        ]),
+        "{label}"
+    );
+    assert_eq!(
+        records[3]["lines"],
+        serde_json::json!([
+            ["c.py:p", "c.py:q", 1],
+            ["c.py:q", "c.py:p", 1],
+            ["c.py:p", "c.py:q", null],
+            ["c.py:q", "c.py:c", null]
+        ]),
+        "{label}"
+    );
+    for record in &records[1..4] {
+        assert!(
+            !says(record, "the chain leaves what is drawn"),
+            "{label}: {record}"
+        );
+    }
+    // From far no building is drawn, nor any step between two.
+    assert_eq!(records[4]["lines"], serde_json::json!([]), "{label}");
+}
+
+#[test]
+fn a_chain_that_rings_stops() {
+    if !node_available() {
+        return;
+    }
+    // A wrong description: p reached through q, and q through p.
+    let label = "a chain that rings";
+    let records = lines_shown(
+        label,
+        &chains(["c", "c", "q", "p", "m1"]),
+        &[],
+        serde_json::json!([["near"], ["select", "c.py:p"], ["select", "c.py:q"]]),
+    );
+    assert_eq!(
+        records[1]["lines"],
+        serde_json::json!([
+            ["c.py:p", "c.py:q", 1],
+            ["c.py:q", "c.py:p", 1],
+            ["c.py:p", "c.py:q", null]
+        ]),
+        "{label}"
+    );
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([
+            ["c.py:p", "c.py:q", 1],
+            ["c.py:q", "c.py:c", 1],
+            ["c.py:q", "c.py:p", 1],
+            ["c.py:q", "c.py:p", null]
+        ]),
+        "{label}"
+    );
+}
+
+#[test]
+fn a_chain_that_leaves_what_is_drawn_stops_and_says_so() {
+    if !node_available() {
+        return;
+    }
+    // Under src only: h was reached through other/b.py:k, which is not drawn.
+    let defs = vec![
+        module("src/a.py", 1),
+        def("src/a.py:f", Some("src/a.py"), 10),
+        def("src/a.py:g", Some("src/a.py"), 10),
+        def("src/a.py:h", Some("src/a.py"), 10),
+        def("src/a.py:i", Some("src/a.py"), 10),
+        module("other/b.py", 1),
+        def("other/b.py:k", Some("other/b.py"), 10),
+    ];
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![item("src/a.py:f", "body_changed", None)],
+    );
+    data.within = Some("src".to_string());
+    let reached = |address: &str, direct: bool, before: &str| User {
+        address: address.to_string(),
+        direct,
+        through: Some(before.to_string()),
+    };
+    data.reach = Some(Reach {
+        basis: "meaning".to_string(),
+        causes: vec![(
+            "src/a.py:f".to_string(),
+            vec![
+                reached("src/a.py:g", true, "src/a.py:f"),
+                reached("other/b.py:k", true, "src/a.py:f"),
+                reached("src/a.py:h", false, "other/b.py:k"),
+                reached("src/a.py:i", false, "src/a.py:h"),
+            ],
+        )],
+        ..Reach::default()
+    });
+    let call = [1, 0, 0, 0, 0];
+    data.lines = Some(given_lines(
+        vec![
+            line("other/b.py:k", "src/a.py:f", call),
+            line("src/a.py:g", "src/a.py:f", call),
+            line("src/a.py:h", "other/b.py:k", call),
+            line("src/a.py:i", "src/a.py:h", call),
+        ],
+        &[],
+    ));
+    let d = describe(&data);
+    let cause = &serde_json::to_value(&d).unwrap()["reach"]["causes"][0];
+    assert_eq!(
+        cause["through"],
+        serde_json::json!(["src/a.py:f", null, "src/a.py:h"]),
+        "the fixture is as meant"
+    );
+    let label = "a chain that leaves";
+    let records = lines_shown(
+        label,
+        &d,
+        &[],
+        serde_json::json!([
+            ["near"],
+            ["select", "src/a.py:i"],
+            ["select", "src/a.py:h"],
+            ["select", "src/a.py:g"]
+        ]),
+    );
+    let leaves = "the chain leaves what is drawn";
+    assert_eq!(
+        records[1]["lines"],
+        serde_json::json!([
+            ["src/a.py:i", "src/a.py:h", 1],
+            ["src/a.py:i", "src/a.py:h", null]
+        ]),
+        "{label}"
+    );
+    assert!(says(&records[1], leaves), "{label}: {}", records[1]);
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([["src/a.py:i", "src/a.py:h", 1]]),
+        "{label}"
+    );
+    assert!(says(&records[2], leaves), "{label}: {}", records[2]);
+    // g's chain reaches the cause.
+    assert_eq!(
+        records[3]["lines"],
+        serde_json::json!([
+            ["src/a.py:g", "src/a.py:f", 1],
+            ["src/a.py:g", "src/a.py:f", null]
+        ]),
+        "{label}"
+    );
+    assert!(!says(&records[3], leaves), "{label}: {}", records[3]);
+}
+
+#[test]
+fn the_panel_says_what_could_not_be_followed() {
+    if !node_available() {
+        return;
+    }
+    let label = "what could not be followed";
+    let records = lines_shown(
+        label,
+        &kinds_with(Some(kinds_lines("a.py", "b.py", 3))),
+        &[],
+        serde_json::json!([["near"], ["select", "b.py:make"], ["select", "a.py:f"]]),
+    );
+    let line = "3 names here could not be followed.";
+    assert!(says(&records[1], line), "{label}: {}", records[1]);
+    assert!(
+        says(&records[1], "lines of uses: 0 in, 1 out"),
+        "{label}: {}",
+        records[1]
+    );
+    assert!(!says(&records[2], line), "{label}: {}", records[2]);
+}
+
+#[test]
+fn one_name_not_followed_is_singular() {
+    if !node_available() {
+        return;
+    }
+    let label = "one name not followed";
+    let records = lines_shown(
+        label,
+        &kinds(),
+        &[],
+        serde_json::json!([["near"], ["select", "b.py:make"]]),
+    );
+    let one = "1 name here could not be followed.";
+    assert!(says(&records[1], one), "{label}: {}", records[1]);
+    assert!(
+        !says(&records[1], "1 names here could not be followed."),
+        "{label}: {}",
+        records[1]
+    );
+}
+
+#[test]
+fn the_panel_counts_rows_and_adds_no_two() {
+    if !node_available() {
+        return;
+    }
+    // "Kinds" with make calling f twice: into f (4) come [1, 4] (an import), [6, 4] (uses
+    // 2: a call and another use) and [7, 4] (uses 2: two calls).
+    let mut lines = kinds_lines("a.py", "b.py", 1);
+    lines
+        .between
+        .push(line("b.py:make", "a.py:f", [2, 0, 0, 0, 0]));
+    let label = "the panel counts rows";
+    let records = lines_shown(
+        label,
+        &kinds_with(Some(lines)),
+        &[],
+        serde_json::json!([
+            ["near"],
+            ["select", "a.py:f"],
+            ["kind", "call"],
+            ["kind", "import"]
+        ]),
+    );
+    assert_eq!(
+        records[1]["lines"],
+        serde_json::json!([["b.py:Sub.run", "a.py:f", 2], ["b.py:make", "a.py:f", 2]]),
+        "{label}"
+    );
+    // Two rows, whatever their counts add to.
+    assert!(
+        says(&records[1], "lines of uses: 2 in, 0 out"),
+        "{label}: {}",
+        records[1]
+    );
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([["b.py:Sub.run", "a.py:f", 1], ["b.py:make", "a.py:f", 2]]),
+        "{label}"
+    );
+    assert!(
+        says(&records[2], "lines of call: 2 in, 0 out"),
+        "{label}: {}",
+        records[2]
+    );
+    assert_eq!(
+        records[3]["lines"],
+        serde_json::json!([["b.py", "a.py:f", 1]]),
+        "{label}"
+    );
+    assert!(
+        says(&records[3], "lines of import: 1 in, 0 out"),
+        "{label}: {}",
+        records[3]
+    );
+}
+
+/// "Kinds" with `make` added and `Sub.run` changed: `make` has no lines; `Sub.run`'s are
+/// not certain; the lines of a.py's things out could not be had, so they are not known.
+/// At the working folder when `folder`.
+fn kinds_not_known(folder: bool) -> sorcerer_leyline_city::Description {
+    let b = kinds_defs("a.py", "b.py");
+    let a: Vec<sorcerer_leyline_city::Def> = b
+        .iter()
+        .filter(|d| d.address != "b.py:make")
+        .cloned()
+        .collect();
+    let mut data = input(
+        a,
+        b,
+        vec![
+            item("b.py:make", "added", None),
+            item("b.py:Sub.run", "body_changed", None),
+        ],
+    );
+    if folder {
+        data.folder = Some(Folder {
+            base: "0123456789abcdef0123456789abcdef01234567".to_string(),
+            held: Vec::new(),
+            broken: Vec::new(),
+        });
+    }
+    let mut lines = kinds_lines("a.py", "b.py", 0);
+    lines.between.retain(|l| l.from != "b.py:make");
+    lines.unfollowed.clear();
+    lines.not_certain = owned(&["b.py:Sub.run"]);
+    lines.not_yet = owned(&[
+        "a.py",
+        "a.py:Base",
+        "a.py:Base.__init__",
+        "a.py:f",
+        "b.py:make",
+    ]);
+    data.lines = Some(lines);
+    describe(&data)
+}
+
+#[test]
+fn the_panel_says_whose_uses_are_not_known() {
+    if !node_available() {
+        return;
+    }
+    let folder = kinds_not_known(true);
+    assert!(folder.base.is_some(), "the fixture is as meant");
+    let actions = serde_json::json!([
+        ["near"],
+        ["select", "b.py:make"],
+        ["select", "a.py:f"],
+        ["select", "b.py:Sub.run"]
+    ]);
+    let (added, unknown) = (
+        "It has no lines until it is committed.",
+        "What it uses is not known.",
+    );
+    let changed = "Its lines are those of the last commit and may have changed.";
+    let label = "not known at the working folder";
+    let records = lines_shown(label, &folder, &[], actions.clone());
+    assert!(says(&records[1], added), "{label}: {}", records[1]);
+    assert!(!says(&records[1], unknown), "{label}: {}", records[1]);
+    // What its uses are is not known: how many lines go out of it is not said.
+    for record in &records[1..3] {
+        for text in strings(&record["selection"]) {
+            assert!(!text.contains(" out"), "{label}: {record}");
+        }
+    }
+    assert!(
+        says(&records[1], "lines of uses: 0 in"),
+        "{label}: {}",
+        records[1]
+    );
+    assert!(says(&records[2], unknown), "{label}: {}", records[2]);
+    assert!(
+        says(&records[2], "lines of uses: 1 in"),
+        "{label}: {}",
+        records[2]
+    );
+    assert!(says(&records[3], changed), "{label}: {}", records[3]);
+    assert!(!says(&records[3], unknown), "{label}: {}", records[3]);
+    assert!(
+        says(&records[3], "lines of uses: 0 in, 1 out"),
+        "{label}: {}",
+        records[3]
+    );
+
+    // Between two commits, an added definition in `not_yet` is one whose uses are not
+    // known: nothing will commit it.
+    let label = "not known between two commits";
+    let records = lines_shown(label, &kinds_not_known(false), &[], actions);
+    assert!(says(&records[1], unknown), "{label}: {}", records[1]);
+    assert!(!says(&records[1], added), "{label}: {}", records[1]);
+}
+
+#[test]
+fn a_description_without_lines_draws_as_before() {
+    if !node_available() {
+        return;
+    }
+    let d = kinds_with(None);
+    let mut older = serde_json::to_value(&d).unwrap();
+    assert!(older["lines"].is_null(), "the fixture is as meant");
+    older.as_object_mut().unwrap().remove("lines");
+    let label = "without lines";
+    let records = lines_shown(
+        label,
+        &d,
+        std::slice::from_ref(&older),
+        serde_json::json!([
+            ["far"],
+            ["select", "b.py"],
+            ["near"],
+            ["select", "a.py:Base"],
+            ["kind", "import"],
+            ["give", 0],
+            ["select", "b.py"],
+            ["far"]
+        ]),
+    );
+    for record in &records {
+        assert_eq!(record["lines"], serde_json::json!([]), "{label}: {record}");
+        assert_eq!(record["kind_hidden"], true, "{label}: {record}");
+        for text in strings(&record["selection"]) {
+            assert!(!text.starts_with("lines of"), "{label}: {record}");
+        }
+    }
+    // The panel of a.py:Base is the same with `"lines": null` and with no key.
+    assert_eq!(records[5]["selection"], records[4]["selection"], "{label}");
+    assert_eq!(
+        records[4]["selection"],
+        serde_json::json!(["a.py:Base", "function"]),
+        "{label}"
+    );
+}
+
+#[test]
+fn a_new_answer_replaces_the_lines() {
+    if !node_available() {
+        return;
+    }
+    let second = kinds_with(Some(given_lines(
+        vec![
+            line("b.py", "a.py", [0, 0, 0, 1, 0]),
+            line("b.py", "a.py:f", [0, 0, 0, 2, 0]),
+        ],
+        &[],
+    )));
+    let label = "a new answer";
+    let records = lines_shown(
+        label,
+        &kinds(),
+        &[
+            serde_json::to_value(&second).unwrap(),
+            serde_json::to_value(kinds_with(None)).unwrap(),
+        ],
+        serde_json::json!([
+            ["near"],
+            ["select", "b.py"],
+            ["kind", "import"],
+            ["give", 0],
+            ["give", 1]
+        ]),
+    );
+    assert_eq!(
+        records[2]["lines"],
+        serde_json::json!([
+            ["b.py", "a.py", 1],
+            ["b.py", "a.py:Base", 1],
+            ["b.py", "a.py:f", 1]
+        ]),
+        "{label}"
+    );
+    // The choice and the kind are kept; the rows are the second's.
+    assert_eq!(
+        records[3]["lines"],
+        serde_json::json!([["b.py", "a.py", 1], ["b.py", "a.py:f", 2]]),
+        "{label}"
+    );
+    assert_eq!(records[3]["selection"][0], "b.py", "{label}");
+    assert_eq!(records[4]["lines"], serde_json::json!([]), "{label}");
+    assert_eq!(records[4]["kind_hidden"], true, "{label}");
 }

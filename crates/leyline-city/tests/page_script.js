@@ -1374,6 +1374,14 @@ function listenerCounts() {
   return counts;
 }
 
+/** Clicks `button` until `done` holds of the level drawn. */
+function zoomUntil(button, done) {
+  for (let n = 0; !done(level()); n++) {
+    if (n >= 200) { throw new Error("200 clicks of " + button + " did not reach the level"); }
+    click(button);
+  }
+}
+
 const GIVE_STEPS = {
   /** After a zoom, a choice, a wider panel and a scroll of the list, a second description. */
   give_keeps_the_place: function () {
@@ -1599,6 +1607,30 @@ const GIVE_STEPS = {
     report.give_while_held = {
       dragged: dragged, after_drag: viewNow(), panel: plain(hook().panelWidth()), after: panelNow()
     };
+  },
+  /**
+   * What is drawn after each of `args.actions`: `["far"]` zooms out to the level blocks,
+   * `["near"]` in from it to the next level, `["select", address]` chooses,
+   * `["kind", value]` sets the control and `["give", i]` gives the `i`th description.
+   */
+  lines_shown: function () {
+    report.lines_shown = given.args.actions.map(function (action) {
+      let answer = null;
+      if (action[0] === "far") { zoomUntil("zoom-out", function (l) { return l === "blocks"; }); }
+      else if (action[0] === "near") { zoomUntil("zoom-in", function (l) { return l !== "blocks"; }); }
+      else if (action[0] === "select") { answer = hook().select(action[1]); settle(); }
+      else if (action[0] === "kind") { answer = hook().kind(action[1]); settle(); }
+      else if (action[0] === "give") { give(action[1]); }
+      else { throw new Error("no action " + action[0]); }
+      return {
+        action: action,
+        answer: plain(answer),
+        level: level(),
+        lines: plain(hook().lines()),
+        selection: texts("selection"),
+        kind_hidden: byIdOrThrow("kind").hidden
+      };
+    });
   }
 };
 

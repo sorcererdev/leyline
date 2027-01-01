@@ -50,7 +50,7 @@ body {
 #canvas.over { cursor: pointer; }
 #canvas.dragging { cursor: grabbing; }
 #controls { position: absolute; top: 12px; left: 12px; display: flex; gap: 4px; }
-#controls button {
+#controls button, #controls select {
   min-width: 30px; height: 28px; padding: 0 8px;
   font: inherit; color: var(--ink); background: var(--surface);
   border: 1px solid var(--plain); border-radius: 4px; cursor: pointer;
@@ -238,6 +238,13 @@ ul.plain li { margin: 0 0 4px; }
 <button type="button" id="zoom-in" aria-label="zoom in">+</button>
 <button type="button" id="zoom-out" aria-label="zoom out">−</button>
 <button type="button" id="fit">fit</button>
+<select id="kind" aria-label="kind of lines" hidden>
+<option value="uses">uses</option>
+<option value="call">call</option>
+<option value="inherits">inherits</option>
+<option value="import">import</option>
+<option value="other">other</option>
+</select>
 </div>
 <div id="hover" hidden></div>
 </div>
@@ -317,6 +324,7 @@ ul.plain li { margin: 0 0 4px; }
   var size, W, H, districts, changes, reach, held, cannot, notKnown;
   var things, order, rank, CELL, COLS, ROWS, cells, stamps, stamp;
   var presentAt, removedAt, thingOfItem, joins, causes, causeAt, allLit;
+  var lineRows, atFolder, notCertain, notYet, unfollowedAt, districtEnds, throughAt;
   /** The code of each item, or null when the description carries none. */
   var code = null;
 
@@ -341,6 +349,7 @@ ul.plain li { margin: 0 0 4px; }
     indexNames();
     indexItems();
     indexReach();
+    indexLines(d);
   }
 
   function addThing(source, isBlock) {
@@ -533,6 +542,68 @@ ul.plain li { margin: 0 0 4px; }
     selected = null;
     litNow = allLit;
     litBlocks = blocksHolding(litNow);
+  }
+  /**
+   * The lines of `d` (`lineRows`), or null when it has none: its rows, whose things are
+   * named by their place in `things`; the things whose lines may have changed, and those
+   * whose uses are not known; how many names of each thing were not followed; each
+   * district as an end of a line; and, for each cause, what each of its definitions was
+   * reached through.
+   * Whether `d` is of the working folder is whether it has a `base`.
+   */
+  function indexLines(d) {
+    lineRows = d.lines && typeof d.lines === "object" && !Array.isArray(d.lines) ? d.lines : null;
+    atFolder = present(d.base);
+    notCertain = new Set(lineRows ? lineRows.not_certain || [] : []);
+    notYet = new Set(lineRows ? lineRows.not_yet || [] : []);
+    unfollowedAt = new Map();
+    (lineRows ? lineRows.unfollowed || [] : []).forEach(function (row) { unfollowedAt.set(row[0], row[1]); });
+    districtEnds = districts.map(function (district) {
+      var at = district.at;
+      return { address: district.path, block: false, bx: at[0], by: at[1], bw: at[2], bh: at[3] };
+    });
+    throughAt = new Map();
+    if (lineRows && reach) {
+      (reach.causes || []).forEach(function (cause) {
+        if (!Array.isArray(cause.through)) { return; }
+        var before = new Map();
+        cause.definitions.forEach(function (a, k) { before.set(a, cause.through[k]); });
+        throughAt.set(cause.cause, before);
+      });
+    }
+    chainNow = { steps: [], leaves: false };
+  }
+  /** The kinds of the control, each with its column among a row's counts. */
+  var COLUMN = { "uses": 0, "call": 1, "inherits": 2, "other": 3, "import": 4 };
+  /** The kind the control shows. */
+  var kindNow = "uses";
+  /**
+   * The chain of the thing selected: for each cause it is under, a step from it to what
+   * `through` holds for it, then from that to what `through` holds for that, and so on.
+   * Following stops at the cause, at an address that is not among the cause's
+   * definitions, and at one walked already; at `null` it stops and the chain `leaves`
+   * what is drawn.
+   */
+  var chainNow = { steps: [], leaves: false };
+  function computeChain() {
+    var found = { steps: [], leaves: false };
+    var t = selected === null ? null : things[selected];
+    if (!t || t.drawn !== "present") { return found; }
+    throughAt.forEach(function (before, cause) {
+      if (!before.has(t.address)) { return; }
+      var walked = new Set([t.address]);
+      var at = t.address;
+      for (;;) {
+        var next = before.get(at);
+        if (next === null) { found.leaves = true; return; }
+        if (typeof next !== "string" || walked.has(next) || !presentAt.has(next)) { return; }
+        found.steps.push({ from: presentAt.get(at), to: presentAt.get(next) });
+        if (next === cause || !before.has(next)) { return; }
+        walked.add(next);
+        at = next;
+      }
+    });
+    return found;
   }
   var selected = null;
   var litNow = null;
@@ -747,6 +818,8 @@ ul.plain li { margin: 0 0 4px; }
   var stats = { level: LEVELS[0].name, blocks: 0, buildings: 0 };
   var pending = false;
   var api = null;
+  /** The lines of the last frame (see `linesNow`). */
+  var drawnLines = [];
 
   function invalidate() {
     if (pending) { return; }
@@ -832,17 +905,86 @@ ul.plain li { margin: 0 0 4px; }
     ctx.fillRect(inner.x, inner.y, inner.w, Math.min(lift, inner.h));
   }
 
-  function drawJoin(join, bold) {
+  function drawJoin(join, bold, dashed) {
     var a = middleOf(join.from), b = middleOf(join.to);
     var p = toScreen(a[0], a[1]), q = toScreen(b[0], b[1]);
     if (Math.max(p[0], q[0]) < 0 || Math.min(p[0], q[0]) > view.w ||
         Math.max(p[1], q[1]) < 0 || Math.min(p[1], q[1]) > view.h) { return; }
     ctx.strokeStyle = bold ? C.ink : C.ink2;
     ctx.lineWidth = bold ? 2 : 1;
+    if (dashed) { ctx.setLineDash([3, 2]); }
     ctx.beginPath();
     ctx.moveTo(p[0], p[1]);
     ctx.lineTo(q[0], q[1]);
     ctx.stroke();
+    if (dashed) { ctx.setLineDash([]); }
+  }
+
+  /**
+   * The lines drawn at `level` with `chosen` selected (or null), each `{ from, to, count,
+   * dashed, bold, row }`: the rows of the description whose column for the kind shown is
+   * above 0, as they are given, then the steps of the chain, which have no count. With
+   * nothing chosen, far: the rows of `areas`. A block chosen far: its rows of `files`.
+   * A thing chosen nearer: its rows of `between`, and a row with only implied uses too,
+   * dashed, with their count. A row out of a thing whose lines may have changed is dashed.
+   */
+  function linesNow(level, chosen) {
+    var out = [];
+    if (!lineRows) { return out; }
+    var c = COLUMN[kindNow];
+    if (chosen === null) {
+      if (level > 0) { return out; }
+      (lineRows.areas || []).forEach(function (row) {
+        var from = row[0] === 0 ? districtEnds[row[1]] : things[row[1]];
+        var to = row[2] === 0 ? districtEnds[row[3]] : things[row[3]];
+        if (!from || !to || !(row[4 + c] > 0)) { return; }
+        var dashed = row[0] === 1 && notCertain.has(row[1]);
+        out.push({ from: from, to: to, count: row[4 + c], dashed: dashed, bold: false, row: true });
+      });
+      return out;
+    }
+    if (level === 0 && chosen.block) { rowsOf(lineRows.files || [], chosen.i, c, false, out); }
+    if (level > 0) {
+      rowsOf(lineRows.between || [], chosen.i, c, true, out);
+      chainNow.steps.forEach(function (step) {
+        out.push({ from: step.from, to: step.to, count: null, dashed: false, bold: true, row: false });
+      });
+    }
+    return out;
+  }
+  /** Into `out`, the rows of `rows` into the thing `n` and out of it (see `linesNow`). */
+  function rowsOf(rows, n, c, implied, out) {
+    rows.forEach(function (row) {
+      if (row[0] !== n && row[1] !== n) { return; }
+      var from = things[row[0]], to = things[row[1]];
+      if (!from || !to) { return; }
+      var only = implied && row[7] > 0 && row[2] === 0 && row[3] === 0 && row[4] === 0 && row[5] === 0 && row[6] === 0;
+      if (!(row[2 + c] > 0) && !only) { return; }
+      out.push({
+        from: from, to: to, count: only ? row[7] : row[2 + c],
+        dashed: only || notCertain.has(row[0]), bold: false, row: !only
+      });
+    });
+  }
+  /**
+   * The panel's count of the lines into `chosen` and out of it among `drawn`: how many
+   * rows, never what their counts add to. How many go out of a thing whose uses are not
+   * known is not said.
+   */
+  function showCount(chosen, drawn, level) {
+    if (!countEl) { return; }
+    var text = "";
+    if (chosen && (level > 0 || chosen.block)) {
+      var into = 0, outOf = 0;
+      drawn.forEach(function (line) {
+        if (!line.row) { return; }
+        if (line.to === chosen) { into++; }
+        if (line.from === chosen) { outOf++; }
+      });
+      text = "lines of " + kindNow + ": " + into + " in" + (notYet.has(chosen.i) ? "" : ", " + outOf + " out");
+    }
+    if (countEl.textContent !== text) { countEl.textContent = text; }
+    countEl.hidden = text === "";
   }
 
   /** The ring around the selected thing; dashed around where an outline now is. */
@@ -984,6 +1126,9 @@ ul.plain li { margin: 0 0 4px; }
       if (level === 0 && !join.from.block) { return; }
       drawJoin(join, chosen !== null && (join.from === chosen || join.to === chosen));
     });
+    drawnLines = linesNow(level, chosen);
+    drawnLines.forEach(function (line) { drawJoin(line, line.bold, line.dashed); });
+    showCount(chosen, drawnLines, level);
 
     labels = [];
     districts.forEach(districtLabel);
@@ -1044,6 +1189,7 @@ ul.plain li { margin: 0 0 4px; }
     selected = t ? t.i : null;
     litNow = computeLit();
     litBlocks = blocksHolding(litNow);
+    chainNow = computeChain();
     showSelection();
     var entry = t ? entryOf(t) : -1;
     if (marked >= 0 && entries[marked]) { entries[marked].removeAttribute("aria-current"); }
@@ -1133,6 +1279,39 @@ ul.plain li { margin: 0 0 4px; }
   /** The way back shown, and the first user of the cause shown; null when none is. */
   var backEl = null;
   var firstUserEl = null;
+  /** The panel's count of the lines of what is chosen, which each frame writes; or null. */
+  var countEl = null;
+
+  /** What the panel says of the lines of a thing chosen, when it applies. */
+  var UNFOLLOWED = " names here could not be followed.";
+  var UNFOLLOWED_ONE = "1 name here could not be followed.";
+  var NOT_CERTAIN = "Its lines are those of the last commit and may have changed.";
+  var NOT_YET_ADDED = "It has no lines until it is committed.";
+  var NOT_YET = "What it uses is not known.";
+  var LEAVES = "the chain leaves what is drawn";
+  /**
+   * For a present thing of a description with lines: how many of its names were not
+   * followed; that its lines may have changed; that it has none until it is committed
+   * (one the working folder added) or that what it uses is not known (any other); that
+   * its chain leaves what is drawn; and the place of the count each frame writes.
+   */
+  function showLines(t) {
+    if (!lineRows || t.drawn !== "present") { return; }
+    var unfollowed = unfollowedAt.has(t.i) ? unfollowedAt.get(t.i) : 0;
+    if (unfollowed > 0) {
+      var said = unfollowed === 1 ? UNFOLLOWED_ONE : unfollowed + UNFOLLOWED;
+      el("span", "line second", said, selectionEl).id = "unfollowed";
+    }
+    if (notCertain.has(t.i)) { el("span", "line second", NOT_CERTAIN, selectionEl).id = "not-certain"; }
+    if (notYet.has(t.i)) {
+      var added = atFolder && t.change === "added";
+      el("span", "line second", added ? NOT_YET_ADDED : NOT_YET, selectionEl).id = "not-yet";
+    }
+    if (chainNow.leaves) { el("span", "line second", LEAVES, selectionEl).id = "chain-leaves"; }
+    countEl = el("span", "line second", null, selectionEl);
+    countEl.id = "line-count";
+    countEl.hidden = true;
+  }
   /**
    * Chooses the present thing at `address`, a direct user of `cause`, and brings it to the
    * middle. The button clicked is gone with the list: the way back takes the focus.
@@ -1194,6 +1373,7 @@ ul.plain li { margin: 0 0 4px; }
     while (selectionEl.firstChild) { selectionEl.removeChild(selectionEl.firstChild); }
     backEl = null;
     firstUserEl = null;
+    countEl = null;
     if (selected === null && gone !== null) {
       selectionEl.hidden = false;
       el("span", "address", gone.address, selectionEl);
@@ -1220,6 +1400,7 @@ ul.plain li { margin: 0 0 4px; }
     if (t.drawn === "present" && causes.has(t.address) && causes.get(t.address).length > 0) {
       el("span", "line second", "reaches " + causes.get(t.address).length, selectionEl);
     }
+    showLines(t);
     showUsers(t);
     showCode(t);
   }
@@ -1241,6 +1422,8 @@ ul.plain li { margin: 0 0 4px; }
     var d = description || {};
     var notes = d.notes || [];
     document.getElementById("notes-title").hidden = notes.length === 0;
+    // The control shows only over lines it can choose among.
+    kindEl.hidden = lineRows === null;
     buildLegend();
     if (!description) {
       document.getElementById("title").textContent = "";
@@ -1447,6 +1630,17 @@ ul.plain li { margin: 0 0 4px; }
   document.getElementById("zoom-in").addEventListener("click", function () { zoomAbout(view.w / 2, view.h / 2, 1.5); });
   document.getElementById("zoom-out").addEventListener("click", function () { zoomAbout(view.w / 2, view.h / 2, 1 / 1.5); });
   document.getElementById("fit").addEventListener("click", function () { hideHover(); fit(); invalidate(); });
+  var kindEl = document.getElementById("kind");
+  kindEl.value = kindNow;
+  /** Shows the lines of `kind`, one of the five; whether it is one. */
+  function setKind(kind) {
+    if (typeof kind !== "string" || !has(COLUMN, kind)) { return false; }
+    kindNow = kind;
+    kindEl.value = kind;
+    invalidate();
+    return true;
+  }
+  kindEl.addEventListener("change", function () { setKind(kindEl.value); });
   document.addEventListener("keydown", function (event) {
     // A key the panel's handle took is its own.
     if (event.defaultPrevented) { return; }
@@ -1646,6 +1840,14 @@ ul.plain li { margin: 0 0 4px; }
       },
       /** The view in force: its scale, its offset, and whether it is fitted to the map. */
       view: function () { return { k: view.k, ox: view.ox, oy: view.oy, fitted: fitted }; },
+      /** What is drawn now: `[from address, to address, count]`, a step of a chain with none. */
+      lines: function () {
+        return drawnLines.map(function (line) {
+          return [line.from.address, line.to.address, present(line.count) ? line.count : null];
+        });
+      },
+      /** Sets the control to `kind`, one of the five; whether it is one. */
+      kind: setKind,
       firstDrawMs: performance.now() - started
     };
     window.leylineCity = api;

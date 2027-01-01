@@ -68,12 +68,24 @@ const NO_OTHER_ORIGIN: [&str; 14] = [
     "document.write",
 ];
 
+/// The page's text without the name of the kind of line `import`, in the only forms
+/// the page may write it: a whole quoted string, and the whole text of an element.
+/// Everything else that holds the word is still refused.
+fn without_the_kind_import(text: &str) -> String {
+    text.replace("\"import\"", "\"\"").replace(">import<", "><")
+}
+
+/// Whether `text` holds `banned`, the name of the kind `import` left aside.
+fn holds(text: &str, banned: &str) -> bool {
+    without_the_kind_import(text).contains(banned)
+}
+
 #[test]
 fn the_page_names_no_other_origin() {
     let defs = vec![module("a.py", 1)];
     let text = page(&describe(&input(defs.clone(), defs, Vec::new())));
     for banned in NO_OTHER_ORIGIN {
-        assert!(!text.contains(banned), "the page holds {banned}");
+        assert!(!holds(&text, banned), "the page holds {banned}");
     }
     let template =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/page.html")).unwrap();
@@ -81,6 +93,27 @@ fn the_page_names_no_other_origin() {
         template.lines().filter(|l| *l == "/*DESCRIPTION*/").count(),
         1
     );
+}
+
+#[test]
+fn the_guard_still_refuses_an_import_that_loads() {
+    let refused = |text: &str| NO_OTHER_ORIGIN.iter().any(|banned| holds(text, banned));
+    for text in [
+        "import(\"x\")",
+        "import x from \"y\"",
+        "@import \"a.css\"",
+        "importScripts(\"x\")",
+        "kind('import')",
+        "// import",
+    ] {
+        assert!(refused(text), "the guard lets {text} be");
+    }
+    for text in [
+        "<option value=\"import\">import</option>",
+        "kind(\"import\")",
+    ] {
+        assert!(!refused(text), "the guard refuses {text}");
+    }
 }
 
 /// The text of the page as it is written in the crate, before any description is put in.
@@ -500,7 +533,7 @@ fn the_live_page_holds_no_description() {
 fn the_live_page_names_no_other_origin() {
     let text = live_page();
     for banned in NO_OTHER_ORIGIN.into_iter().filter(|b| *b != "fetch(") {
-        assert!(!text.contains(banned), "the live page holds {banned}");
+        assert!(!holds(&text, banned), "the live page holds {banned}");
     }
     for banned in [
         "localStorage",
