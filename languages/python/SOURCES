@@ -8,6 +8,14 @@ tags.scm, LICENSE-nvim-treesitter, LICENSE-tree-sitter-python
   Olifant ships LICENSE-nvim-treesitter for its textobjects.scm, which is not
   copied here. The licence file is kept; whether it can go is undecided.
 
+calls.scm
+  written for Leyline, not copied. Its capture `callee` is the name a call
+  calls: the function when it is a name, the last name of a dotted one (`g` in
+  `m.g()`). The table of names gives such a name the kind `call` (docs/json.md,
+  "Lines" under `city`). The file is no part of the key of a stored index, so
+  a change to it runs no indexer: the kept tables of names are derived again
+  from the stored index.
+
 Grammar: tree-sitter-python 0.25.0, revision 293fdc02038ee2bf0e2e206711b69c90ac0d413f
 Loaded from: sorcerer-core 0.17.1, at run time, at the core's pin for this language,
   which is the revision above. No grammar is compiled into Leyline.

@@ -1,7 +1,8 @@
 # JSON output
 
 Every command but `setup` takes `--json`. Output is one object, two-space indented, with
-a trailing newline. Keys are written in the order shown here. Fields may be added in
+a trailing newline (one exception: the rows of `city`'s `lines` are each on one line; see
+"Lines" under `city`). Keys are written in the order shown here. Fields may be added in
 later versions; none will be removed or reordered.
 
 ## `leyline defs [PATH] [--at REV|WORKTREE] --json`
@@ -1509,7 +1510,8 @@ know. Every coordinate and every count is a whole number.
     {"address": "src/a.py:f", "drawn": "present", "now": null, "at": [3, 3, 2, 2],
      "lot": false, "kind": "function", "shape": "<64 hex characters>", "change": "body_changed"}
   ],
-  "reach": null
+  "reach": null,
+  "lines": null
 }
 ```
 
@@ -1563,6 +1565,7 @@ not add up):
   (a class with members drawn inside it), false for one that holds nothing. `drawn`, `now`,
   `at`, `change`: see below.
 - `reach`: `null` unless `--deps` was given; see "Reach" below.
+- `lines`: `null` unless `--deps` was given; see "Lines" below.
 - `base`, `held`, `broken`: only in a description of the working folder, after every other
   key, as in every answer about the folder (see "The working folder").
 
@@ -1762,7 +1765,8 @@ asked, exit code 1: `leyline: --deps at the working folder is answered only from
   "elsewhere": 0,
   "causes": [
     {"cause": "src/a.py:f", "definitions": ["src/b.py:g", "src/c.py:h"],
-     "direct": ["src/b.py:g"], "direct_elsewhere": 0}
+     "direct": ["src/b.py:g"], "direct_elsewhere": 0,
+     "through": ["src/a.py:f", "src/b.py:g"]}
   ],
   "unattributed": [],
   "cannot_speak_for": [],
@@ -1784,9 +1788,21 @@ asked, exit code 1: `leyline: --deps at the working folder is answered only from
   address. `direct`: those of `definitions` that `diff` marks `direct` under the cause
   (they use it themselves, not only through others), in the same order.
   `direct_elsewhere`: how many of the definitions `diff` marks `direct` under the cause
-  are not kept; always 0 without a `PATH`. A cause is listed when it keeps a definition
-  or `direct_elsewhere` is above 0; a cause whose only users are not kept and use it
-  only through others is left out. `unattributed`: likewise, those of
+  are not kept; always 0 without a `PATH`. `through`, the last key of a cause: one entry
+  for each entry of `definitions`, in the same order, the address of the definition it
+  was reached through (at `B`; at the working folder, the folder's address), or `null`
+  where there is none or where that one is not drawn present (its chain leaves what is
+  drawn). It is the definition before it in the walk that put it under the cause: that
+  walk goes out from the cause one step at a time, and each definition first reached at a
+  step has before it a definition of the step before that it uses and that the walk
+  passes through, of several the one whose address is the smaller, by bytes. So a
+  `direct` one has the cause, and following `through` from any definition, while each
+  is drawn, arrives at the cause through definitions listed under it. A module is never
+  a step: it can be reached, but nothing is reached through it. The walk is the one that
+  finds `definitions`, so the chain is a shortest one among them; it can be longer than
+  the one `reach A B` gives, which has none of the walk's limits. A cause is listed when
+  it keeps a definition or `direct_elsewhere` is above 0; a cause whose only users are
+  not kept and use it only through others is left out. `unattributed`: likewise, those of
   `through_dependency.unattributed`. `cannot_speak_for`: likewise for what the answer
   cannot speak for at the working folder; `[]` between two commits.
 - `not_known`: the paths, sorted, of the present blocks of which the engine cannot tell what
@@ -1817,6 +1833,202 @@ The sentences of the reach come after the others, only when some item is listed:
 - When `cannot_speak_for` has `S` definitions above 0: `For S definitions edited here the
   engine cannot tell what they now use.` (`For 1 definition edited here the engine cannot
   tell what it now uses.`)
+
+### Lines
+
+Without `--deps`, `lines` is `null`, as `reach` is, and it is `null` only then: with
+`--deps`, between two commits and at the working folder, it is an object. It says which
+definitions use which, as the engine settled it: every line between two things drawn,
+the sums of those lines between files and between areas, and what could not be
+followed. The page draws what it is given. It adds no two numbers and works out no
+line, sum or chain: every sum it shows is written here.
+
+A line goes from one definition to another. It is there when a name written in the
+first was settled to the second, and it counts those names by their kind. The
+definition a name is written in is the innermost one that holds it, so code at the top
+of a file is its module's, and its lines start at the block. Each name has one kind,
+read from the syntax where it is written; the first of these that holds decides:
+
+- `import`: the name is inside an import line (a node that binds names). It names what
+  the index says there: a definition of the tree (not the members a class has
+  unwritten, below), or the file of a module of the tree. A star import names its
+  module and nothing more; the second name of `f as g` names nothing; in a file the
+  indexer was not shown, an import line names nothing.
+- `call`: the name is what a call calls, as the language's data says. For Python that is
+  `calls.scm`: the name called, or the last name of a dotted one (`g` in `m.g()`).
+- `inherits`: the name is the one a base of a class designates, as the `bases` query of
+  the language's `deps.toml` gives it. In `class A(make())` the name `make` is a `call`,
+  and `A` has no `inherits` line to it.
+- `other`: settled to a definition of the tree, and none of the above.
+
+A language whose data says nothing of calls and bases has only `import` and `other`.
+
+- **`uses`** is `call` plus `inherits` plus `other`. An import is a line and not a use:
+  it is never added to the others (a file that imports a name and calls it would be
+  counted twice), and it is in no answer of `users`, `uses` or `reach`, and in no reach
+  of a change.
+- **`implied`**: a name that names a class is also settled to the members the class has
+  without their being written where it is named (for Python, `__init__` and `__new__`).
+  Such a name counts 1 as `implied` on the line to the member, and under no kind. So a
+  line can carry only `implied`. `implied` is in no `uses` and in no sum.
+- A name settled to several definitions gives a line to each.
+- There is no line from a definition to itself, nor between two parts of one
+  definition: two addresses that are the same once the ordinal (`#` and digits at the
+  end) is taken off, such as a property and its setter.
+- A name that was not followed gives no line. It is counted on its definition in
+  `unfollowed`: a name the index says nothing at, one whose every definition was turned
+  away, and one whose definition was not read. A name of something outside the
+  repository is neither a line nor counted.
+- So the lines into a definition whose `uses` is above 0 start at exactly the
+  definitions of the `answer` of `users` for it, itself left out, and those whose `uses`
+  is 0 and whose `implied` is above 0 at exactly those of its `implied`.
+
+Between two commits the lines are the later commit's: the lines of `B`'s table
+of names (see [`store.md`](store.md)), as the reach is worked out at `B`. The table is
+`B`'s own, with nothing left out by request, so a file that `diff` leaves out of `B`'s
+half only to match `A` (see `diff`) keeps its rows: they are settled uses of `B`. Its
+block may still be `not_known`, since the reach needs both ends. At the working folder,
+HEAD's, as the reach is (`uses_at_head`): no indexer runs on the folder. Each end of a
+line of HEAD is written at the definition's address in the folder, the new one when the
+folder renamed or moved it, and a line with an end the folder removed is left out. The
+lines are worked out from the kept table at each answer; they are not stored.
+
+`lines` is an object with these keys, in this order:
+
+- `between`: a row `[from, to, uses, call, inherits, other, import, implied]` for each
+  line both of whose ends are present things drawn, sorted by `from`, then `to`.
+- `files`: a row `[from, to, uses, call, inherits, other, import]` for each pair of
+  blocks, numbered as in `blocks`: the sum of the rows of `between` from a thing in the
+  first to a thing in the second, column by column. No row for a block to itself, and
+  none whose numbers are all 0. Sorted by `from`, then `to`.
+- `areas`: a row `[from kind, from, to kind, to, uses, call, inherits, other, import]`.
+  For a row of `between` whose ends are in two blocks, take the innermost district that
+  holds both, and in it the two things directly inside it that hold the ends: each a
+  district (kind 0, numbered as in `districts`) or a block (kind 1, numbered as in
+  `blocks`). `areas` has the sum for each such pair where at least one is a district; a
+  pair of two blocks is already in `files`. So two folders side by side in one folder
+  have a sum; two folders that are not side by side have none of their own, and their
+  parents' holds them. No row whose numbers are all 0. Sorted by the four numbers.
+- `left_out`: how many lines have an end that is not a present thing drawn. With a
+  `PATH`, these are the lines that leave what is drawn.
+- `unfollowed`: `[thing, count]` for each present thing drawn with names not followed,
+  sorted by thing.
+- `not_certain`: at the working folder, the things whose lines out are HEAD's and may
+  have changed; `[]` between two commits. Sorted.
+- `not_yet`: the things whose uses are not known, so that they have no lines out. Sorted.
+
+A thing is named by its number: its place in `blocks` followed by `buildings`, from 0,
+outlines counted (the number the page gives it). Only a present thing drawn is ever
+named: an outline (`removed`, `was` or `carried`) has no lines, and a row, a count or a
+mark of a thing that is not drawn present is not written. Every row of `files` and
+`areas` is the sum of the rows of `between` under it, column by column, and in every row
+`uses` is `call` plus `inherits` plus `other`.
+
+`not_certain`, at the working folder: a definition that starts at least one row and that
+the folder changed (the diff gives it as `body_changed` or `identifiers_changed`), or
+that the reach lists in `cannot_speak_for`. So every definition of a file that does not
+parse in the folder is there when it starts a row, since the reach cannot speak for any
+of them, and so is one the folder did not touch that writes the name of a definition the
+folder added. The lines of a definition named are drawn all the same: they are HEAD's.
+A changed definition that starts no row is not named.
+
+`not_yet` holds three kinds of thing. In each, what the thing uses is not known; it is
+not a thing that uses nothing.
+
+- At the working folder, a definition the folder added, in a language whose table of
+  names was had at HEAD: it has no lines out until it is committed. An added definition
+  of a language with no table is not there: its block is `not_known`, as every block of
+  its language is.
+- Between two commits and at the working folder, every present thing of a file the
+  table did not cover (the indexer did not analyse it; its block is `not_known`). No
+  row starts in such a file, and none of its things is in `unfollowed`.
+- Between two commits, every present thing of a language whose table could not be had
+  at `B`, though its half there was had. The command does not fail for it: the reach
+  stands, and stderr has one line, `LANGUAGE` the language and `REV` the later revision
+  as typed: `leyline: the lines between definitions cannot be worked out for LANGUAGE at
+  REV: REASON. What its files use is not known; the rest is drawn.` A failure of the
+  store or of the repository still fails the command. The live city writes no such
+  line.
+
+`unfollowed` at the working folder is HEAD's, at the folder's addresses, with the
+definitions the folder removed left out: it is not worked out again from the folder's
+text. A block whose language has no dependency half, or no indexer, is `not_known`, as
+in `reach`; it has no rows and nothing in `not_yet`.
+
+In the description as the commands write it (`--json`, `city.json` and the live city's
+answer), a row, a list that is an item of a list inside `lines`, is written on one line,
+its numbers separated by a comma and a space. Everything else is indented by two spaces,
+as in every answer: so `not_certain` and `not_yet` have a number on each line. The page
+carries the description without any indentation.
+
+An example: a tree of two files, `a.py`:
+
+```python
+class Base:
+    def __init__(self):
+        pass
+
+def f():
+    return 1
+```
+
+and `b.py`:
+
+```python
+from a import Base, f
+
+class Sub(Base):
+    def run(self):
+        f()
+        return f
+
+def make():
+    g()
+    return Base()
+```
+
+committed, then committed again with `return 2` added to `f`. The index settles the `a`
+of line 1 to the module `a.py`, each `Base` and each `f` of `b.py` to the definition of
+that name, and `g` to nothing; each `self` is a local. Its things are `a.py` 0, `b.py` 1,
+`a.py:Base` 2, `a.py:Base.__init__` 3, `a.py:f` 4, `b.py:Sub` 5, `b.py:Sub.run` 6 and
+`b.py:make` 7. `leyline city HEAD~1 HEAD --deps --json` writes:
+
+```json
+"lines": {
+  "between": [
+    [1, 0, 0, 0, 0, 0, 1, 0],
+    [1, 2, 0, 0, 0, 0, 1, 0],
+    [1, 4, 0, 0, 0, 0, 1, 0],
+    [5, 2, 1, 0, 1, 0, 0, 0],
+    [5, 3, 0, 0, 0, 0, 0, 1],
+    [6, 4, 2, 1, 0, 1, 0, 0],
+    [7, 2, 1, 1, 0, 0, 0, 0],
+    [7, 3, 0, 0, 0, 0, 0, 1]
+  ],
+  "files": [
+    [1, 0, 4, 2, 1, 1, 3]
+  ],
+  "areas": [],
+  "left_out": 0,
+  "unfollowed": [
+    [7, 1]
+  ],
+  "not_certain": [],
+  "not_yet": []
+}
+```
+
+- The import line of `b.py` is its module's: one `import` each to the module `a.py`, to
+  `Base` and to `f` (the first three rows).
+- `Sub` inherits `Base` (1 `inherits`), and the same name reaches its `__init__` (1
+  `implied`).
+- `Sub.run` calls `f` and names it once more in `return f`: 1 `call`, 1 `other`, 2
+  `uses`.
+- `make` calls `Base` (1 `call`), and the same name reaches its `__init__` (1
+  `implied`); the `g` it calls is not followed, and counts 1 in `unfollowed`.
+- `files` is the sum of the eight rows, all from `b.py` to `a.py`: 4 `uses`, 2 `call`, 1
+  `inherits`, 1 `other`, 3 `import`. The two files are in one folder, so `areas` is
+  empty.
 
 ### The notes
 

@@ -141,14 +141,30 @@ Its third table, `places`, has the same key and, for each key, the table of ever
 the language's files the engine read: each name's place, what it is and why it was not
 settled, the definitions and files, and the paths of the language's files not read
 (ignored, over the size limit, not UTF-8 or symbolic links), encoded as bytes behind a
-version (`PLACES_VERSION`, now 1). Beside the bytes is a hash of what else the table was
-derived from: that version, each file read with its blob, the paths not read, the file
-budget, and the language's data and normalisation version. A table is read only when
-that hash is the one the command makes; then no file is read or parsed. Because a kept
-table is read without deriving it again, `PLACES_VERSION` moves with any change to what
-the graph or the table compute for the same files, not only with a change to the
-encoding. A key has one table, the last stored. A table that cannot be read is derived again, and one this file
-cannot store is derived again by the next command: neither is a failure.
+version (`PLACES_VERSION`, now 3). Each name also keeps its kind, the kind of use it is,
+read from the syntax where it is written: `import` inside an import line, `call` for
+what a call calls, `inherits` for what a base of a class names, and `other` for any
+other (see "Lines" under `city` in [`json.md`](json.md)). A name inside an import line
+also keeps what the line names there, from what the index says at it: the definitions
+of the tree it names, or the module of a file of the tree; for any other name that list
+is empty. The city's lines are worked out from this table at each answer, and are not
+stored. Beside the bytes is a hash of what else the table was derived from: that
+version, each file read with its blob, the paths not read, the file budget, the
+language's data and normalisation version, and the bytes of the language's query of
+what a call calls (`calls.scm`), when it has one. A table is read only when that hash is
+the one the command makes; then no file is read or parsed. Because a kept table is read
+without deriving it again, `PLACES_VERSION` moves with any change to what the graph or
+the table compute for the same files, not only with a change to the encoding. A key has
+one table, the last stored. A table that cannot be read is derived again, and one this
+file cannot store is derived again by the next command: neither is a failure.
+
+A table kept under an earlier version, as every table kept before the kinds were added
+was, is never read: its hash is
+not the one the command makes. It is derived again from the index already stored under
+the same key, since neither the version nor `calls.scm` is part of that key, and
+replaces the old one. No indexer runs for it. So `calls.scm` can change, like the
+version, without costing an indexer run; a change to `deps.toml` changes the key, and
+the indexer runs again on every tree asked for.
 
 What the index says depends on the tree, the indexer and the files it was not shown by
 request alone, so only a change to that key costs an indexer run: changing the ignore

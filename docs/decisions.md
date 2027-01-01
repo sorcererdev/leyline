@@ -812,6 +812,149 @@ Two calls made in the build, after the final review, not the owner's decisions:
   should drop those variables, as Leyline's own test kit does) and has not yet been
   reported to it.
 
+## After exact lines in the city, 1 January 2027
+
+Piece A of "Scaffolding in the map" (under "Proposed, not yet confirmed"). It is built
+on the branch `exact-lines` and is not on `main`: merging it is the owner's word.
+
+What was built:
+
+- **A line is a settled use.** With `--deps`, the city's description has a key `lines`:
+  every line between two definitions drawn, with how many names stand behind it by
+  kind (`call`, `inherits`, `import`, `other`, and `implied` apart), the sums of those
+  lines between files and between areas, the names that could not be followed, and
+  which lines are not certain. `docs/json.md` says it all, under "Lines".
+- **Each cause of the reach names, for each definition under it, the one it was
+  reached through** (`through`), so the page can show the chain of a change.
+- **The table of names keeps the kind of each name, and what an import line names.**
+  What a call calls is a new data file, `languages/python/calls.scm`. A table kept
+  before is derived again from the stored index: no indexer runs (`docs/store.md`).
+- **The page draws the lines it is given,** plainly: sums between areas from far, the
+  lines of a thing chosen, the chain of a definition chosen, one kind at a time, and
+  dashed for a line that is only implied and for one that is not certain.
+- **No other answer is to move.** `users`, `uses`, `reach`, `diff`, `changed` and the
+  rest are to print what they printed, and the suite holds it for its trees. Measured
+  on httpx at the checkpoint, the description without `--deps` differs only by
+  `"lines": null`. The recording that compares every answer on the corpora is made
+  after the last task. On httpx, with the real indexer, 200 definitions were compared
+  with `users`, and every chain and every sum was checked.
+- **The look of lines is not designed.** It is the owner's. What the page does now is
+  enough to prove the data, and is meant to be replaced.
+
+The owner decided two things:
+
+- **The design and the plan,** approved on 31 December 2026. The design's calls were
+  approved with it; the plan's are for the owner to check (listed below).
+- **Each row of `lines` is printed on one line,** chosen on 1 January 2027 at the
+  plan's checkpoint after Task 6, when only the city of two commits had lines.
+  Measured on Django between 5.1b1 and 5.1 (125,641 rows between definitions), the
+  printed description was 2.03 times its size before, over
+  the plan's limit of twice; and `city --deps` on httpx was 12 to 15 per cent slower on
+  a repeat, over the limit of a tenth. With each row on one line the large description
+  is 1.37 times its size before, and the small one 1.10 times. The page carries the
+  description compactly, as before.
+
+The design's calls, approved with it:
+
+1. Every settled use is in the description, not only the lines of a change.
+2. The kinds are `call`, `inherits`, `import` and `other`, read from the syntax by rules
+   in the language's data.
+3. An import is a line and not a use: no answer the engine gave before changes.
+4. Counts are kept kind by kind; `uses` leaves `import` out.
+5. The chain shown is the one of the walk the engine already makes, a shortest one
+   through definitions lit under the same cause, the smaller address winning a tie. It
+   can be longer than the chain `reach` gives.
+6. "Not certain" means a line of HEAD out of a definition whose text the folder
+   changed, or one the engine cannot speak for. A name that could not be followed is
+   not a line: it is a count on its definition.
+7. One kind is shown at a time, or all uses together.
+8. No new command: the city with nothing changed is the city at a glance.
+9. Lines need `--deps`; without it there are none.
+10. Lines are drawn plainly until the owner designs their look.
+11. A method that replaces one of a base class is not a line.
+12. A name has one kind, an import before a call before a base. A base that is a call
+    is a call.
+13. A mention of a class gives an implied line to the members it has without their
+    being written, kept apart and counted nowhere.
+14. Between two commits the lines are those of the later one. Outlines have no lines,
+    and a line to a removed definition is left out.
+15. With a `PATH`, only lines with both ends drawn are given; the rest are counted, and
+    a chain that leaves what is drawn is shown as cut.
+
+The plan's calls, for the owner to check:
+
+1. What a call calls is a new data file, `calls.scm`; `deps.toml` is not touched, since
+   a change there would run the indexer again on every tree.
+2. The city of two commits also asks for the later commit's table of names.
+3. Sums are written between any two files, and between two areas side by side in the
+   same folder. Two folders that are not side by side have no sum of their own: their
+   parents' holds them.
+4. An import of a module is a line to that module's file. A star import names its
+   module and nothing more. The second name of `f as g` names nothing.
+5. A decorator is not a call in the Python data: in `@d` the name `d` is `other`. The
+   data file can be widened later without touching the engine.
+6. The design's second file, for lines too large to open at once, is not built. If the
+   description or the speed failed the checkpoint, the build was to stop and the
+   figures go to the owner, as they did (above).
+7. What the page does until the look is designed (above).
+8. Rows are lists of numbers, not objects with names, to keep the description small.
+   `version` stays 1.
+9. The proof on httpx samples 200 definitions against `users`, not all 1,310.
+10. Lines are worked out from the kept table at each answer, and not stored.
+11. The existing tests of the two walks compare whole values, so their expected values
+    gained `through`.
+12. Two existing tests of the order of keys changed their lists, for the new key.
+
+Made during the build, beyond the design and the plan, and not confirmed by the owner:
+
+- **One command asks an indexer its version once.** After the owner's choice above the
+  speed was still over, and the printing was not why: one `city --deps` of two commits
+  started the indexer program three times only to ask its version (twice before this
+  piece). Now a command finds an indexer and asks its version once, for every command
+  with the dependency half, not only `city`; no answer changes. The live city finds
+  them again for each answer, so an indexer installed or upgraded while it watches is
+  seen at the next refresh. After it `city --deps` on httpx is about a tenth faster than
+  before this piece, and on Django within one per cent.
+- **The lines of a HEAD are not kept,** against the design's words ("worked out once
+  and kept"): each answer works them out from the kept table, as the plan's call 10
+  says. Measured after the folder had lines, a refresh of the live city on Django went
+  from 3.52–3.56 s to 3.65 s with 125,641 rows in the answer: within a tenth.
+- **What `not_yet` holds.** At the working folder, a definition the folder added, in a
+  language whose table was had at HEAD; between two commits and at the folder, every
+  present thing of a file the table did not cover; between two commits, every present
+  thing of a language whose table could not be had. In each, what the thing uses is not
+  known. An added definition of a language with no table is not in it.
+- **A language whose table cannot be had at the later commit,** after its half was
+  had, does not fail the command: the reach stands, its present things are in
+  `not_yet`, and one line on stderr says so. An error of the store or the repository
+  still fails it. The live city writes no such line.
+- **A file left out of the later commit's half only to match the earlier commit keeps
+  its rows,** since they are settled uses in the later commit's own table, though the
+  reach may mark its block as not known. One test holds this, and is the one to turn
+  round if the owner rules the other way.
+- **What is not certain at the working folder:** a definition that starts a row and
+  whose text the folder changed, or that the reach cannot speak for. So every
+  definition of a file that does not parse in the folder has its lines out marked. A
+  changed definition that starts no row is not named.
+- **The page's words beyond the plan's:** `What it uses is not known.` for a thing in
+  `not_yet` that the folder did not add, and `1 name here could not be followed.` for
+  one name. The page writes the kind `import` as a plain word; the test that forbids the
+  page to name another origin keeps its whole list, and takes that word out of the
+  page's text in exactly two forms first (a whole quoted string, and the whole text of
+  an element). The words are the owner's to change.
+- **Existing tests changed beyond the two the plan names:** the pinned hash of the
+  table's encoding, pinned again when the version moved, as its comment says to; the
+  expected values that compare a whole cause gained `through`, and two counts of keys
+  moved by one; one assertion that the folder had no lines, replaced by the lines it now
+  has.
+
+Not built, and said so: the design's second file (the checkpoint did not need it); the
+look of lines; the design's proof of chains at the working folder on a real repository
+(the chains are proven on httpx between two commits, and at the folder on small trees).
+
+- The design: `docs/design/2026-12-31-exact-lines-in-the-city.md`. The plan:
+  `docs/plans/2026-12-31-exact-lines-in-the-city.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
@@ -880,10 +1023,12 @@ Two calls made in the build, after the final review, not the owner's decisions:
   - **A service is reached by an import for now.** Calls over a network are for later,
     with the owner's idea that the real service could be asked, to find a break.
   - **The order.** A, exact lines: the city draws real uses and chains and tells the
-    kinds apart; nothing is placed or written. B, the drawing as rules: services, what
-    each lets others import, and promised lines in a file, with a check; the file is
-    written by hand at first. C, placing in the map: the page writes the drawing. D,
-    filling. A and B need nothing from the monorepo; C and D are easier after the move.
+    kinds apart; nothing is placed or written (built on 1 January 2027, not yet on
+    `main`: see "After exact lines in the city" above). B, the drawing as rules:
+    services, what each lets others import, and promised lines in a file, with a check;
+    the file is written by hand at first. C, placing in the map: the page writes the
+    drawing. D, filling. A and B need nothing from the monorepo; C and D are easier
+    after the move.
 
 ## Open
 
