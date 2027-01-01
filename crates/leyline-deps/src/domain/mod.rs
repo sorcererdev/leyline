@@ -6,6 +6,7 @@ pub mod exports;
 pub mod graph;
 pub mod index;
 pub mod kinds;
+pub mod lines;
 pub mod lists;
 pub mod meaning;
 pub mod modules;
