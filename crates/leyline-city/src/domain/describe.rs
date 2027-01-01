@@ -9,6 +9,7 @@ use crate::domain::code::{Code, code};
 use crate::domain::layout::{
     At, Def, Drawn, Input, Item, Placed, Reach, ReachLanguage, Thing, User, layout,
 };
+use crate::domain::lines::{DescribedLines, described_lines};
 use crate::domain::notes::notes;
 use crate::domain::sentences::{index, sentences};
 use crate::domain::tree::directory;
@@ -43,6 +44,9 @@ pub struct ReachCause {
     pub direct: Vec<String>,
     /// How many definitions use the cause themselves and are not kept; 0 without a path.
     pub direct_elsewhere: u32,
+    /// For each of `definitions`, in the same order: the address of the definition
+    /// before it on the way from the cause, or `None` when that one is not drawn present.
+    pub through: Vec<Option<String>>,
 }
 
 /// What the change reaches, as the description writes it: only what is drawn is listed,
@@ -128,6 +132,8 @@ pub struct Description {
     pub buildings: Vec<Building>,
     /// `null` unless the reach was asked.
     pub reach: Option<DescribedReach>,
+    /// `null` unless the input carries lines.
+    pub lines: Option<DescribedLines>,
     /// The three keys of the working folder: absent from a description of two commits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
@@ -228,6 +234,10 @@ fn reached(
                 definitions: addresses(&here),
                 direct: addresses(&direct),
                 direct_elsewhere,
+                through: here
+                    .iter()
+                    .map(|user| user.through.clone().filter(|before| kept(before)))
+                    .collect(),
             });
         }
     }
@@ -337,6 +347,10 @@ pub fn describe(input: &Input) -> Description {
         blocks,
         buildings,
         reach,
+        lines: input
+            .lines
+            .as_ref()
+            .map(|lines| described_lines(lines, &placed, &b)),
         base,
         held,
         broken,

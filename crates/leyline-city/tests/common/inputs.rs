@@ -30,6 +30,7 @@ pub fn input(a: Vec<Def>, b: Vec<Def>, items: Vec<Item>) -> Input {
         folder: None,
         reach: None,
         sources: None,
+        lines: None,
     }
 }
 

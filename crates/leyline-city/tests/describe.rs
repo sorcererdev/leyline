@@ -103,6 +103,7 @@ fn the_keys_in_their_order() {
             "blocks",
             "buildings",
             "reach",
+            "lines",
         ]
     );
     assert_eq!(value["version"], 1);
@@ -189,7 +190,7 @@ fn code_comes_straight_after_changes() {
     let all = keys(&text);
     let at = all.iter().position(|key| key == "changes").unwrap();
     assert_eq!(all[at + 1], "code");
-    assert_eq!(all.len(), 19);
+    assert_eq!(all.len(), 20);
 }
 
 #[test]
@@ -204,9 +205,12 @@ fn the_folder_adds_its_three_keys() {
     data.sources = Some(empty_sources(&["src/a.py"]));
     let (text, value) = written(&data);
     let all = keys(&text);
-    assert_eq!(all[all.len() - 4..], ["reach", "base", "held", "broken"]);
+    assert_eq!(
+        all[all.len() - 5..],
+        ["reach", "lines", "base", "held", "broken"]
+    );
     assert!(all.contains(&"code".to_string()));
-    assert_eq!(all.len(), 22);
+    assert_eq!(all.len(), 23);
     assert_eq!(value["complete"], false);
     assert_eq!(value["base"], "abc123");
     assert_eq!(value["held"], serde_json::json!(["src/b.py"]));
@@ -717,7 +721,7 @@ fn the_reach_keeps_what_is_drawn() {
         reach["causes"],
         serde_json::json!([{
             "cause": "src/a.py:f0", "definitions": ["src/a.py:f1"],
-            "direct": [], "direct_elsewhere": 0
+            "direct": [], "direct_elsewhere": 0, "through": [null]
         }])
     );
     assert!(text.contains("\"causes\":[{\"cause\":\"src/a.py:f0\",\"definitions\":"));
@@ -781,7 +785,7 @@ fn a_cause_with_nothing_kept_is_left_out() {
         reach["causes"],
         serde_json::json!([{
             "cause": "src/a.py:f2", "definitions": ["src/a.py:f3"],
-            "direct": [], "direct_elsewhere": 0
+            "direct": [], "direct_elsewhere": 0, "through": [null]
         }])
     );
     assert_eq!(reach["total"], 1);
@@ -811,7 +815,13 @@ fn direct_users_are_named() {
     let cause = &describe(&data).reach.unwrap().causes[0];
     assert_eq!(
         keys(&serde_json::to_string(cause).unwrap()),
-        ["cause", "definitions", "direct", "direct_elsewhere"]
+        [
+            "cause",
+            "definitions",
+            "direct",
+            "direct_elsewhere",
+            "through"
+        ]
     );
     assert_eq!(
         first_cause(&data),
@@ -819,7 +829,8 @@ fn direct_users_are_named() {
             "cause": "src/a.py:f0",
             "definitions": ["src/a.py:f1", "src/a.py:f2", "src/a.py:f3"],
             "direct": ["src/a.py:f1", "src/a.py:f3"],
-            "direct_elsewhere": 0
+            "direct_elsewhere": 0,
+            "through": [null, null, null]
         })
     );
 }
@@ -847,7 +858,8 @@ fn direct_users_outside_the_path_are_counted() {
             "cause": "src/a.py:f0",
             "definitions": ["src/a.py:f1", "src/a.py:f2"],
             "direct": ["src/a.py:f1"],
-            "direct_elsewhere": 1
+            "direct_elsewhere": 1,
+            "through": [null, null]
         }])
     );
     assert_eq!(reach["total"], 2);
@@ -876,7 +888,8 @@ fn a_cause_with_only_direct_users_elsewhere_is_listed() {
             "cause": "src/a.py:f0",
             "definitions": [],
             "direct": [],
-            "direct_elsewhere": 2
+            "direct_elsewhere": 2,
+            "through": []
         }])
     );
 }

@@ -3,6 +3,7 @@ pub mod compare;
 pub mod describe;
 pub mod folds;
 pub mod layout;
+pub mod lines;
 pub mod notes;
 pub mod pack;
 pub mod page;

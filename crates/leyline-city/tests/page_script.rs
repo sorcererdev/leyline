@@ -1326,13 +1326,15 @@ fn direct_users() -> Input {
                 "cause": "src/a.py:f0",
                 "definitions": ["src/c.py:f1", "src/a.py:f2", "src/c.py:f0"],
                 "direct": ["src/c.py:f1", "src/c.py:f0"],
-                "direct_elsewhere": 2
+                "direct_elsewhere": 2,
+                "through": [null, null, null]
             },
             {
                 "cause": "src/a.py:f1",
                 "definitions": [],
                 "direct": [],
-                "direct_elsewhere": 2
+                "direct_elsewhere": 2,
+                "through": []
             }
         ]),
         "the fixture is as meant"

@@ -62,6 +62,33 @@ pub struct Input {
     /// The bytes of the files the code needs (see [`code_paths`]); `None`: no code is
     /// carried.
     pub sources: Option<Sources>,
+    /// The lines between definitions of `B`; `None`: no lines are drawn.
+    pub lines: Option<Lines>,
+}
+
+/// A line between two definitions, addresses at `B`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub from: String,
+    pub to: String,
+    pub call: u32,
+    pub inherits: u32,
+    pub other: u32,
+    pub import: u32,
+    pub implied: u32,
+}
+
+/// The lines between the definitions of `B`, as the engine found them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Lines {
+    /// By `from`, then `to`; one for each pair.
+    pub between: Vec<Line>,
+    /// Definitions with names not followed, by address, with how many.
+    pub unfollowed: Vec<(String, u32)>,
+    /// Definitions whose lines out are HEAD's and not certain. Empty between commits.
+    pub not_certain: Vec<String>,
+    /// Definitions of the folder that have no lines out yet. Empty between commits.
+    pub not_yet: Vec<String>,
 }
 
 /// A file's bytes by its path, at each end.

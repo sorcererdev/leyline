@@ -182,6 +182,7 @@ fn input<R: Repository, N, G>(
         items,
         reach,
         sources: None,
+        lines: None,
     }
 }
 
