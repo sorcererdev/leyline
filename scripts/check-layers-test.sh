@@ -170,6 +170,14 @@ put $L/usecases/store_usecases.rs "use sorcerer_leyline_store::usecases::x;"
 put $L/ports/reexport_group.rs "use sorcerer_leyline_store::{ports::x, Store};"
 put $L/domain/other_budget.rs "use sorcerer_leyline_lang::budget::Budget;"
 
+# The core's adapters, where it loads grammars, and its domain.
+for layer in domain ports usecases adapters; do
+  put $L/$layer/core_adapters.rs "use sorcerer_core::adapters::grammar::load;"
+done
+put $L/domain/core_adapters_group.rs "use sorcerer_core::{domain::language::Languages, adapters::grammar};"
+put $L/usecases/core_adapters_expr.rs "pub fn f() {" "    sorcerer_core::adapters::grammar::load();" "}"
+put $L/domain/core_domain.rs "use sorcerer_core::domain::language::Languages;"
+
 # Each I/O name: slug, the name the check prints, and a line using it.
 io_names="fs process env net systemtime instant utc local stdin reqwest canonicalize"
 io_what() {
@@ -375,6 +383,17 @@ passes "sorcerer_leyline_store::usecases in a use case passes" $L/usecases/store
 refused "a root name in a group of another crate is refused" \
   "$L/ports/reexport_group.rs:1: ports may not use sorcerer_leyline_store::Store"
 passes "another crate's budget in a domain file passes" $L/domain/other_budget.rs
+
+for layer in domain ports usecases; do
+  refused "sorcerer_core::adapters in $layer is refused" \
+    "$L/$layer/core_adapters.rs:1: $layer may not use sorcerer_core::adapters"
+done
+passes "sorcerer_core::adapters in adapters passes" $L/adapters/core_adapters.rs
+refused "sorcerer_core::adapters in a group is refused" \
+  "$L/domain/core_adapters_group.rs:1: domain may not use sorcerer_core::adapters"
+refused "sorcerer_core::adapters in an expression is refused" \
+  "$L/usecases/core_adapters_expr.rs:2: usecases may not use sorcerer_core::adapters"
+passes "sorcerer_core::domain in a domain file passes" $L/domain/core_domain.rs
 
 for slug in $io_names; do
   what=$(io_what $slug)

@@ -9,7 +9,8 @@ use sorcerer_leyline_history::{
     ChangedDef, CommitId, MovedDef, Options, Origin, PairedDef, ReorderedDef, Repo, SemanticDiff,
     Side, SideFile, UpdatedDef, index_history, lineages_at, match_commit, semantic_diff,
 };
-use sorcerer_leyline_lang::{Budget, Renames, address, for_path, parse_file};
+use sorcerer_leyline_lang::adapters::testing::grammars;
+use sorcerer_leyline_lang::{Budget, Grammars, Renames, address, for_path, parse_file};
 use sorcerer_leyline_store::{EventKind, LineageId, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -33,6 +34,7 @@ fn full_diff(r: &TestRepo, a: &str, b: &str) -> SemanticDiff {
     semantic_diff(
         &repo,
         &mut store,
+        grammars(),
         &id(&repo, a),
         &id(&repo, b),
         &Options::default(),
@@ -117,7 +119,7 @@ fn commit_guesses(
                 .map(|(path, text)| SideFile {
                     path: path.clone(),
                     parsed: parse_file(
-                        for_path(path).unwrap(),
+                        grammars().ready(for_path(path).unwrap()).unwrap(),
                         text.as_bytes(),
                         Budget::seconds(f64::INFINITY),
                     )
@@ -300,6 +302,7 @@ fn lineage_of(r: &TestRepo, commit: &str, path: &str, name: &str) -> LineageId {
     index_history(
         &repo,
         &mut store,
+        grammars(),
         std::slice::from_ref(&c),
         &Options::default(),
     )
@@ -594,9 +597,9 @@ fn the_diff_is_the_same_in_either_indexing_order() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = open_store(&dir);
         for t in tips {
-            index_history(&repo, &mut store, t, &Options::default()).unwrap();
+            index_history(&repo, &mut store, grammars(), t, &Options::default()).unwrap();
         }
-        semantic_diff(&repo, &mut store, &a, &b, &Options::default()).unwrap()
+        semantic_diff(&repo, &mut store, grammars(), &a, &b, &Options::default()).unwrap()
     };
     let (sa, sb) = (std::slice::from_ref(&a), std::slice::from_ref(&b));
     let never = run(&[]);
@@ -1049,6 +1052,7 @@ fn the_scripted_histories_keep_the_diff_properties() {
             index_history(
                 &repo,
                 &mut store,
+                grammars(),
                 &[from.clone(), to.clone()],
                 &Options::default(),
             )

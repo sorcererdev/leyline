@@ -83,7 +83,7 @@ pub(crate) fn make(
     let head = env.repo.resolve("HEAD")?;
     let with_reach = asked.deps.is_some() && with_reach(&head);
     let folder = source
-        .read(&env.repo, &head, &env.options)
+        .read(&env.repo, env.grammars, &head, &env.options)
         .inspect_err(|e| *held = e.held_by_another())?;
     let mark = Mark {
         head: head.clone(),
@@ -148,7 +148,7 @@ mod tests {
         };
         env.notes = NotesInForce::Watch(WatchNotes::default());
         let head = env.repo.resolve("HEAD").unwrap();
-        let folder = Folder::read(&env.repo, &head, &env.options).unwrap();
+        let folder = Folder::read(&env.repo, env.grammars, &head, &env.options).unwrap();
         env.attach(folder);
         r.write("a.txt", "b\n");
         r.commit("two");

@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use protobuf::Message;
-use sorcerer_leyline_lang::{Budget, Language, address, for_path, parse_address, parse_file};
+use sorcerer_leyline_lang::adapters::testing::grammars;
+use sorcerer_leyline_lang::{
+    Budget, Grammars, Language, address, for_path, parse_address, parse_file,
+};
 
 use crate::Positions;
 use crate::domain::entry::Entry;
@@ -67,8 +70,9 @@ impl FakeIndex {
     /// definitions of the same name removed, so that they share it. A module's is the
     /// file's path without its extension, `/` written `.`, then [`MODULE`]; a package's
     /// own file ([`PACKAGE`]) below the root is named after its directory; it is
-    /// defined at line 0, column 0.
+    /// defined at line 0, column 0. The files are parsed with the tests' grammars.
     pub fn new(language: &'static Language, files: &[(&str, &str)]) -> FakeIndex {
+        let language = grammars().ready(language).unwrap_or_else(|e| panic!("{e}"));
         let files = files
             .iter()
             .map(|&(path, text)| {

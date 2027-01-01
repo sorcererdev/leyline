@@ -17,6 +17,7 @@ use sorcerer_leyline_history::usecases::syntactic::defs_at;
 use sorcerer_leyline_lang::budget::Budget;
 use sorcerer_leyline_lang::domain::parsed::parse_file;
 use sorcerer_leyline_lang::domain::registry::by_name;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::store::Store;
 
 use crate::domain::questions::tables::Tables;
@@ -32,8 +33,8 @@ use crate::usecases::index_history::index_revs;
 /// The folder whose id is `folder`, on `base`: the store opened (and made), HEAD's
 /// history and the folder's step indexed into it and said, and the semantic diff from
 /// `base`; then the folder read as [`worktree_of`] reads it.
-pub(crate) fn read_folder<R, N, S>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn read_folder<R, N, S, G>(
+    view: &RepoView<'_, R, N, G>,
     store: &mut S,
     base: &CommitId,
     folder: &CommitId,
@@ -42,6 +43,7 @@ where
     R: Repository,
     N: Notes,
     S: StoreFile,
+    G: Grammars,
 {
     let store = store.open()?;
     let mut reading = Reading {
@@ -49,19 +51,27 @@ where
             repo: view.repo,
             options: view.options,
             notes: view.notes,
+            grammars: view.grammars,
         },
         store,
     };
     index_revs(&mut reading, std::slice::from_ref(folder))?;
-    let diff = semantic_diff(view.repo, reading.store, base, folder, view.options)?;
+    let diff = semantic_diff(
+        view.repo,
+        reading.store,
+        view.grammars,
+        base,
+        folder,
+        view.options,
+    )?;
     worktree_of(view, &*reading.store, folder, &diff)
 }
 
 /// The folder whose id is `folder`, read with `diff`, the semantic diff from its base, in
 /// `store`, where the folder's step is indexed: its keys, then its definitions.
 /// [`Error::FolderNotRead`] when the repository holds no folder.
-pub(crate) fn worktree_of<R: Repository, N, S: Store>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn worktree_of<R: Repository, N, S: Store, G>(
+    view: &RepoView<'_, R, N, G>,
     store: &S,
     folder: &CommitId,
     diff: &SemanticDiff,
@@ -81,8 +91,8 @@ pub(crate) fn worktree_of<R: Repository, N, S: Store>(
 ///   name (names that cannot be had hold nothing);
 /// - e. every definition inside one that counts as edited by a, c or d: the text of
 ///   a container (a module, a class) binds names for what it holds.
-pub(crate) fn widen<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn widen<R: Repository, N, G: Grammars>(
+    view: &RepoView<'_, R, N, G>,
     w: &mut Worktree,
     tables: &Tables,
 ) -> Result<(), Error> {
@@ -155,8 +165,8 @@ pub(crate) fn widen<R: Repository, N>(
 
 /// Compares with HEAD's the files the indexers of `languages` would be shown that no
 /// language claims: those that differ are the answer's `inputs_changed`.
-pub(crate) fn compare_inputs<R: Repository, N, F: WorkingFolder>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn compare_inputs<R: Repository, N, F: WorkingFolder, G>(
+    view: &RepoView<'_, R, N, G>,
     folder: &F,
     w: &mut Worktree,
     languages: &[&str],
@@ -181,8 +191,8 @@ pub(crate) fn compare_inputs<R: Repository, N, F: WorkingFolder>(
 /// whose names ([`names_written`]) hold it, or cannot be had; or, in a file held at HEAD's
 /// reading, every definition of the file when its bytes on disk hold one as a whole
 /// word. A file whose bytes hold none of its names as a whole word is not parsed.
-pub(crate) fn writers<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn writers<R: Repository, N, G: Grammars>(
+    view: &RepoView<'_, R, N, G>,
     w: &Worktree,
     names: &dyn Fn(&str) -> Vec<String>,
     among: &dyn Fn(&str, &str) -> bool,
@@ -227,8 +237,8 @@ pub(crate) fn writers<R: Repository, N>(
 /// The bytes of the folder's file at `path`: those the folder read for a file held
 /// at HEAD's reading, else those of its blob. No file of the folder is opened here:
 /// each is read once, when the folder is.
-fn bytes<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn bytes<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     w: &Worktree,
     path: &str,
 ) -> Result<Vec<u8>, Error> {
@@ -250,8 +260,8 @@ fn bytes<R: Repository, N>(
 /// file's order; none for one whose names cannot be had. Those that bind are kept:
 /// an import binds the names a commit's alias pairs are made of, which HEAD's table
 /// cannot have for the folder.
-fn names_written<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn names_written<R: Repository, N, G: Grammars>(
+    view: &RepoView<'_, R, N, G>,
     w: &Worktree,
     path: &str,
 ) -> Result<Vec<Option<Vec<String>>>, Error> {
@@ -264,7 +274,8 @@ fn names_written<R: Repository, N>(
             seconds,
         })
     };
-    let parsed = parse_file(file.language, &source, Budget::seconds(seconds)).map_err(over)?;
+    let ready = view.grammars.ready(file.language)?;
+    let parsed = parse_file(ready, &source, Budget::seconds(seconds)).map_err(over)?;
     (0..file.defs.len())
         .map(|i| {
             let names = parsed.names(i, &[]).map_err(over)?;

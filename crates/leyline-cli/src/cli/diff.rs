@@ -42,7 +42,7 @@ pub(crate) fn run(
     let request = asked(&mut env, a, b, deps)?;
     let mut store = env.open_store()?;
     let mut half = env.dependency_half();
-    let folder = DiskFolder::new(&env.repo, &env.options);
+    let folder = DiskFolder::new(&env.repo, &env.options, env.grammars);
     let diffed = diff(
         &mut env.reading(&mut store),
         &mut half.asking(),

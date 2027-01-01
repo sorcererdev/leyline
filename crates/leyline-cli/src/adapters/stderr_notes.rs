@@ -188,7 +188,13 @@ mod tests {
         r.write("z.py", "def z(:\n    return (3\n");
         let repo = Repo::discover(r.path()).unwrap();
         let head = repo.resolve("HEAD").unwrap();
-        Folder::read(&repo, &head, &Options::default()).unwrap()
+        Folder::read(
+            &repo,
+            sorcerer_leyline_lang::adapters::testing::grammars(),
+            &head,
+            &Options::default(),
+        )
+        .unwrap()
     }
 
     #[test]

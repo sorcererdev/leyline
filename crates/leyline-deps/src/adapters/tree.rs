@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use sorcerer_leyline_history::{CommitId, Error, Options, Repo};
-use sorcerer_leyline_lang::Language;
+use sorcerer_leyline_lang::{Grammars, Language};
 use sorcerer_leyline_store::DepsStore;
 
 use super::scratch_workplace::ScratchWorkplace;
@@ -62,23 +62,28 @@ use sorcerer_leyline_history::language_files;
 /// stored or failed on meanwhile is not indexed twice.
 ///
 /// The files of the language that [`language_files`] gives under `options` are then
-/// parsed, within the file budget, and the graph and the `meaning` hashes derived; a
-/// file over the budget makes the half unavailable. So does an error of `deps`, an
-/// entry that does not decode included ([`Unavailable::Store`]): the dependency file is
-/// a cache, and a damaged one must not stop a syntactic answer: a failure that cannot be
-/// remembered is [`Unavailable::Store`] too. Only what would also fail a syntactic
-/// command is an `Err`: git cannot be read.
-pub fn deps_at<D: DepsStore>(
+/// parsed with `grammars`, within the file budget, and the graph and the `meaning`
+/// hashes derived; a file over the budget makes the half unavailable. So does an error
+/// of `deps`, an entry that does not decode included ([`Unavailable::Store`]): the
+/// dependency file is a cache, and a damaged one must not stop a syntactic answer: a
+/// failure that cannot be remembered is [`Unavailable::Store`] too. Only what would also
+/// fail a syntactic command is an `Err`: git cannot be read, or the language's grammar
+/// cannot be had from `grammars`, which is asked only when there is a file to parse.
+#[allow(clippy::too_many_arguments)]
+pub fn deps_at<D: DepsStore, G: Grammars + ?Sized>(
     repo: &Repo,
     deps: &mut D,
     dir: &Path,
+    grammars: &G,
     commit: &CommitId,
     language: &'static Language,
     options: &Options,
     ask: &Ask,
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
     let workplace = ScratchWorkplace::new(dir, repo);
-    deps_of_tree::deps_at(repo, deps, &workplace, commit, language, options, ask)
+    deps_of_tree::deps_at(
+        repo, deps, &workplace, grammars, commit, language, options, ask,
+    )
 }
 
 /// What the index says of `commit`'s tree: stored, or from a run of the indexer when
@@ -119,9 +124,10 @@ pub fn positions_at<D: DepsStore>(
 /// can be had where [`deps_at`] of the commit it would be is over the budget; the graph
 /// itself is the same.
 #[allow(clippy::too_many_arguments)]
-pub fn edited_tree(
+pub fn edited_tree<G: Grammars + ?Sized>(
     repo: &Repo,
     dir: &Path,
+    grammars: &G,
     commit: &CommitId,
     language: &'static Language,
     options: &Options,
@@ -131,7 +137,7 @@ pub fn edited_tree(
 ) -> Result<Result<Edited, Unavailable>, Error> {
     let workplace = ScratchWorkplace::new(dir, repo);
     deps_of_tree::edited_tree(
-        repo, &workplace, commit, language, options, ask, edits, left_out,
+        repo, &workplace, grammars, commit, language, options, ask, edits, left_out,
     )
 }
 
@@ -151,10 +157,11 @@ pub fn edited_tree(
 /// makes [`deps_at`] unavailable makes the table so, and only what it gives as an `Err`
 /// is one here.
 #[allow(clippy::too_many_arguments)]
-pub fn places_at<D: DepsStore>(
+pub fn places_at<D: DepsStore, G: Grammars + ?Sized>(
     repo: &Repo,
     deps: &mut D,
     dir: &Path,
+    grammars: &G,
     commit: &CommitId,
     language: &'static Language,
     options: &Options,
@@ -163,6 +170,6 @@ pub fn places_at<D: DepsStore>(
 ) -> Result<Result<TreePlaces, Unavailable>, Error> {
     let workplace = ScratchWorkplace::new(dir, repo);
     deps_of_tree::places_at(
-        repo, deps, &workplace, commit, language, options, ask, fresh,
+        repo, deps, &workplace, grammars, commit, language, options, ask, fresh,
     )
 }

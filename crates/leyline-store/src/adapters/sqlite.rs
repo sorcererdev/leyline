@@ -13,7 +13,8 @@ use crate::{Holder, Language, SCHEMA_VERSION, Store, StoreError, StoreState};
 /// recognised whatever its tables or schema version.
 const APPLICATION_ID: u32 = 0x4D4A_4F59;
 
-pub(crate) const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a connection waits for another to be done.
+pub const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 const SCHEMA: &str = "
 CREATE TABLE languages (
@@ -159,7 +160,7 @@ const APPLICATION_ID_AT: usize = 68;
 /// file beside it is missing, SQLite may create it). An empty file is schema 0; a file
 /// too short for a header, without SQLite's magic, with another `application_id`, a
 /// directory, and what cannot be read are [`StoreState::Foreign`].
-pub(crate) fn probe(path: &Path, application_id: u32) -> StoreState {
+pub fn probe(path: &Path, application_id: u32) -> StoreState {
     let meta = match std::fs::metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return StoreState::Absent,
@@ -220,7 +221,7 @@ fn read_through_sqlite(path: &Path) -> Option<(u32, u32)> {
 
 /// Switching a fresh file to WAL needs an exclusive lock, and SQLite may report busy
 /// at once instead of waiting when another connection is doing the same, so retry.
-pub(crate) fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
+pub fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
     let deadline = std::time::Instant::now() + BUSY_TIMEOUT;
     loop {
         match conn.pragma_update(None, "journal_mode", "WAL") {

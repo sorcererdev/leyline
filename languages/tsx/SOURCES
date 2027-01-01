@@ -11,5 +11,5 @@ tags.scm, likeness.toml, tests.toml
 Grammar: tree-sitter-typescript 0.23.2, revision f975a621f4e7f532fe322e13c4f79495e0a7b2e7,
   licence MIT (https://github.com/tree-sitter/tree-sitter-typescript), its TSX grammar
   (LANGUAGE_TSX). No file of it is copied into this directory.
-Crate used: tree-sitter-typescript 0.23.2 with tree-sitter 0.27 (loads without
-  pinning).
+Loaded from: sorcerer-core 0.17.1, at run time, at the core's pin for this language,
+  which is the revision above. No grammar is compiled into Leyline.

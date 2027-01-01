@@ -1,12 +1,13 @@
 //! Haskell's frame: the same but for names and values. Each row is a definition name
 //! and source, then another name and source.
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{
-    Budget, Hash, Language, LikenessText, analyze, likeness_text, parse_file,
+    Budget, Hash, LikenessText, Ready, analyze, likeness_text, parse_file,
 };
 
-fn hs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("haskell").unwrap()
+fn hs() -> &'static Ready {
+    testing::ready("haskell")
 }
 
 /// The frame hash of definition `name` in `src`, and its frame text.

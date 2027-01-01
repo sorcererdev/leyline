@@ -2,26 +2,27 @@
 //! the data files alone: each row is a snippet and the exact `(name, kind, parent)` list
 //! of its definitions after the module.
 
-use sorcerer_leyline_lang::{FileDefs, Language, analyze};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{FileDefs, Ready, analyze};
 
-fn lang(name: &str) -> &'static Language {
-    sorcerer_leyline_lang::by_name(name).unwrap_or_else(|| panic!("no language {name}"))
+fn lang(name: &str) -> &'static Ready {
+    testing::ready(name)
 }
 
-fn ts() -> &'static Language {
+fn ts() -> &'static Ready {
     lang("typescript")
 }
 
 /// Each definition after the module as `(name, kind, parent's name)`; a member of the
 /// module has the parent `""`. Panics if the module is not first or any definition is
 /// partial.
-fn rows(lang: &Language, src: &str) -> Vec<(String, String, String)> {
+fn rows(lang: &Ready, src: &str) -> Vec<(String, String, String)> {
     let f = analyze(lang, src.as_bytes());
     assert_eq!(f.defs[0].kind, "module");
     assert!(
         f.defs.iter().all(|d| !d.partial),
         "{}: a parse error in {src:?}",
-        lang.name
+        lang.language().name
     );
     f.defs
         .iter()
@@ -311,7 +312,12 @@ fn declare_global_holds_members_of_the_module() {
 fn ambient_overloads_are_one_definition() {
     let src = "declare function a(x: string): void;\ndeclare function a(x: number): void;\n";
     for l in [ts(), lang("tsx")] {
-        assert_eq!(rows(l, src), owned(&[("a", "function", "")]), "{}", l.name);
+        assert_eq!(
+            rows(l, src),
+            owned(&[("a", "function", "")]),
+            "{}",
+            l.language().name
+        );
     }
     let f = analyze(ts(), src.as_bytes());
     let d = def(&f, "a");
@@ -331,19 +337,19 @@ fn an_ambient_declaration_starts_at_declare_with_its_comment() {
             text("a"),
             "/** a doc */\ndeclare function a(): void;",
             "{}",
-            l.name
+            l.language().name
         );
         assert_eq!(
             text("c"),
             "/** c doc */\ndeclare const c: number;",
             "{}",
-            l.name
+            l.language().name
         );
         assert_eq!(
             text("e"),
             "export declare function e(): void;",
             "{}",
-            l.name
+            l.language().name
         );
     }
 }

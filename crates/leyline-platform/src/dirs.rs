@@ -63,6 +63,42 @@ fn cache_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     }
 }
 
+/// The folder for what programs keep for a user and cannot make again; `None` when the
+/// environment names none. A variable that is unset, empty or relative tells nothing.
+///
+/// On macOS it is `Library/Application Support` under the home, which must be absolute
+/// (`XDG_DATA_HOME` is not read there). On other Unix systems it is `XDG_DATA_HOME` when
+/// absolute, else `.local/share` under an absolute home. On Windows it is `%LOCALAPPDATA%`
+/// when absolute: the same folder as [`user_cache_dir`], as Windows has no other that stays
+/// on the machine.
+///
+/// Example: on Linux with only `HOME=/home/ann` set, it is `/home/ann/.local/share`.
+pub fn user_data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    data_dir(env)
+}
+
+#[cfg(windows)]
+fn data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    cache_dir(env)
+}
+
+#[cfg(target_os = "macos")]
+fn data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let home = user_home(env).filter(|h| h.is_absolute())?;
+    Some(home.join("Library").join("Application Support"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    match set(env, "XDG_DATA_HOME").filter(|x| x.is_absolute()) {
+        Some(xdg) => Some(xdg),
+        None => {
+            let home = user_home(env).filter(|h| h.is_absolute())?;
+            Some(home.join(".local").join("share"))
+        }
+    }
+}
+
 /// The folder where git looks for its own files (such as `git/ignore`), the same on every
 /// system; `None` when the environment names none.
 ///
@@ -221,5 +257,45 @@ mod tests {
             user_cache_dir(&vars(&[("USERPROFILE", r"C:\Users\ann")])),
             None
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn user_data_dir_table() {
+        let data = p("/h/Library/Application Support");
+        assert_eq!(user_data_dir(&vars(&[])), None);
+        assert_eq!(user_data_dir(&vars(&[("HOME", "")])), None);
+        assert_eq!(user_data_dir(&vars(&[("HOME", "rel")])), None);
+        assert_eq!(user_data_dir(&vars(&[("HOME", "/h")])), data);
+        // XDG_DATA_HOME is not read on macOS.
+        let both = [("HOME", "/h"), ("XDG_DATA_HOME", "/x")];
+        assert_eq!(user_data_dir(&vars(&both)), data);
+        assert_eq!(user_data_dir(&vars(&both[1..])), None);
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn user_data_dir_table() {
+        let data = p("/h/.local/share");
+        assert_eq!(user_data_dir(&vars(&[])), None);
+        assert_eq!(user_data_dir(&vars(&[("HOME", "")])), None);
+        assert_eq!(user_data_dir(&vars(&[("HOME", "rel")])), None);
+        assert_eq!(user_data_dir(&vars(&[("HOME", "/h")])), data);
+        assert_eq!(user_data_dir(&vars(&[("XDG_DATA_HOME", "/x")])), p("/x"));
+        for xdg in ["", "relative"] {
+            let both = [("HOME", "/h"), ("XDG_DATA_HOME", xdg)];
+            assert_eq!(user_data_dir(&vars(&both)), data);
+            assert_eq!(user_data_dir(&vars(&both[1..])), None);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn user_data_dir_table() {
+        let local = r"C:\Users\ann\AppData\Local";
+        assert_eq!(user_data_dir(&vars(&[])), None);
+        assert_eq!(user_data_dir(&vars(&[("LOCALAPPDATA", "rel")])), None);
+        assert_eq!(user_data_dir(&vars(&[("LOCALAPPDATA", local)])), p(local));
+        assert_eq!(user_data_dir(&vars(&[("HOME", r"C:\h")])), None);
     }
 }

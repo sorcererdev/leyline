@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use serde_json::Value;
-use sorcerer_leyline_lang::{Hash, Language, analyze};
+use sorcerer_leyline_lang::{Hash, Ready, analyze};
 use sorcerer_leyline_platform::testing;
 
 use common::corpora::{
@@ -28,7 +28,7 @@ const MAX_ORMOLU_REJECTED: usize = 5;
 
 /// `leyline defs --json --at <commit>` on `repo` with the store at `store`; stdout bytes.
 fn defs_json(repo: &Path, store: &Path, commit: &str, threads: u32) -> Vec<u8> {
-    let out = Command::new(env!("CARGO_BIN_EXE_leyline"))
+    let out = crate::common::leyline_program()
         .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
@@ -141,7 +141,7 @@ type Row = (String, Hash, Hash); // kind, shape, skeleton
 /// name -> (kind, shape, skeleton). Names are unique within a file (repeats carry `#n`
 /// ordinals); this asserts it, so that two definitions cannot collapse into one entry
 /// and hide a difference.
-fn rows(lang: &Language, source: &str) -> BTreeMap<String, Row> {
+fn rows(lang: &Ready, source: &str) -> BTreeMap<String, Row> {
     let defs = analyze(lang, source.as_bytes()).defs;
     let count = defs.len();
     let rows: BTreeMap<String, Row> = defs
@@ -155,7 +155,7 @@ fn rows(lang: &Language, source: &str) -> BTreeMap<String, Row> {
 /// The `path:name  <variant>` lines for definitions the formatted text changes, adds or
 /// removes, compared with the original.
 fn differences(
-    lang: &Language,
+    lang: &Ready,
     path: &str,
     source: &str,
     formatted: &str,
@@ -241,7 +241,7 @@ const RUFF_CONFIGS: &[(&str, &[&str])] = &[
 #[ignore]
 fn httpx_is_formatter_invariant() {
     let root = corpus("httpx");
-    let lang = sorcerer_leyline_lang::by_name("python").unwrap();
+    let lang = sorcerer_leyline_lang::adapters::testing::ready("python");
     let files = files_under(&root.join("httpx"), "py");
     assert!(!files.is_empty());
     let mut lines = Vec::new();
@@ -273,7 +273,7 @@ fn httpx_is_formatter_invariant() {
 #[ignore]
 fn olifant_is_formatter_invariant() {
     let root = corpus("olifant");
-    let lang = sorcerer_leyline_lang::by_name("haskell").unwrap();
+    let lang = sorcerer_leyline_lang::adapters::testing::ready("haskell");
     let files = files_under(&root.join("src"), "hs");
     assert!(!files.is_empty());
     let (mut rejected, mut lines) = (0, Vec::new());
@@ -329,7 +329,7 @@ fn montjoie_is_formatter_invariant() {
         MONTJOIE_COMMIT,
         "the montjoie corpus is not at its commit: run scripts/fetch-corpora.sh"
     );
-    let lang = sorcerer_leyline_lang::by_name("rust").unwrap();
+    let lang = sorcerer_leyline_lang::adapters::testing::ready("rust");
     let files = files_under(&root.join("crates"), "rs");
     assert!(!files.is_empty());
     let mut lines = Vec::new();
@@ -393,7 +393,7 @@ const SAMPLE: usize = 50;
 /// `leyline -C <repo> --store <store> <args>` with `threads` worker threads and no
 /// indexer found: whether it succeeded, stdout, and stderr.
 fn mj_status(repo: &Path, store: &Path, threads: u32, args: &[&str]) -> (bool, Vec<u8>, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_leyline"))
+    let out = crate::common::leyline_program()
         .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
@@ -2124,7 +2124,7 @@ fn in_tuning_half(commit: &str) -> bool {
 /// Indexes the history of `commit` into `store` with `bin`, which keeps the whole
 /// environment of this process.
 fn index_with(bin: &Path, repo: &Path, store: &Path, commit: &str) {
-    let out = Command::new(bin)
+    let out = crate::common::leyline_at(bin)
         .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
@@ -2373,7 +2373,7 @@ fn list_new_links() {
     let out_dir = target_dir_from_env("LEYLINE_LINKS_OUT")
         .expect("LEYLINE_LINKS_OUT: a directory under target/");
     let base_dir = target_dir_from_env("LEYLINE_BASE_STORE_DIR").unwrap_or_else(|| out_dir.clone());
-    let current_bin = Path::new(env!("CARGO_BIN_EXE_leyline"));
+    let current_bin = crate::common::leyline_path();
     for (name, commit) in CORPORA {
         let repo = corpus(name);
         // The base engine's store is reused when present: `index` is incremental.

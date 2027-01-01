@@ -40,7 +40,7 @@ pub(crate) fn run_users(
     };
     let mut deps = env.dependency_half();
     let mut store = SqliteStoreFile::new(&env);
-    let folder = DiskFolder::new(&env.repo, &env.options);
+    let folder = DiskFolder::new(&env.repo, &env.options, env.grammars);
     let paths = EnvTypedPaths::new(&env);
     let answer = users(
         &env.view(),
@@ -67,7 +67,7 @@ pub(crate) fn run_uses(
     };
     let mut deps = env.dependency_half();
     let mut store = SqliteStoreFile::new(&env);
-    let folder = DiskFolder::new(&env.repo, &env.options);
+    let folder = DiskFolder::new(&env.repo, &env.options, env.grammars);
     let answer = uses(
         &env.view(),
         &mut deps.asking(),
@@ -95,7 +95,7 @@ pub(crate) fn run_reach(
     };
     let mut deps = env.dependency_half();
     let mut store = SqliteStoreFile::new(&env);
-    let folder = DiskFolder::new(&env.repo, &env.options);
+    let folder = DiskFolder::new(&env.repo, &env.options, env.grammars);
     let answer = reach(
         &env.view(),
         &mut deps.asking(),

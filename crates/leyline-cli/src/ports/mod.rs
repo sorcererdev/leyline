@@ -4,6 +4,7 @@ pub(crate) mod asking;
 pub(crate) mod clock;
 pub(crate) mod deps_file;
 pub(crate) mod environment;
+pub(crate) mod grammar_states;
 pub(crate) mod indexers;
 pub(crate) mod installer;
 pub(crate) mod notes;

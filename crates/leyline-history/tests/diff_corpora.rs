@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use sorcerer_leyline_history::{Options, Repo, SemanticDiff, index_history, semantic_diff};
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_store::SqliteStore;
 
 /// Every address of the diff is in one list only: those at the second commit, and those
@@ -58,15 +59,22 @@ fn measure(name: &str, from: &str, to: &str) {
     let mut store = SqliteStore::open(&dir.path().join("store.db"), &langs).unwrap();
     let options = Options::default();
     let indexing = Instant::now();
-    index_history(&repo, &mut store, &[a.clone(), b.clone()], &options).unwrap();
+    index_history(
+        &repo,
+        &mut store,
+        grammars(),
+        &[a.clone(), b.clone()],
+        &options,
+    )
+    .unwrap();
     println!(
         "{name}: indexing the history of {from} and {to}: {:.2} s",
         indexing.elapsed().as_secs_f64()
     );
     let start = Instant::now();
-    let d = semantic_diff(&repo, &mut store, &a, &b, &options).unwrap();
+    let d = semantic_diff(&repo, &mut store, grammars(), &a, &b, &options).unwrap();
     let elapsed = start.elapsed().as_secs_f64();
-    let again = semantic_diff(&repo, &mut store, &a, &b, &options).unwrap();
+    let again = semantic_diff(&repo, &mut store, grammars(), &a, &b, &options).unwrap();
     assert_eq!(d, again, "{name}: two runs differ");
     each_address_once(&d);
     let guesses = d.changed.iter().filter(|c| c.guess.is_some()).count()

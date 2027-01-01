@@ -21,13 +21,16 @@ cargo build --release    # the binary is target/release/leyline
 ```
 
 It builds and runs on Linux, macOS and Windows; on Windows, all but the dependency half
-for Python, which waits on its indexer (see below).
+for Python, which waits on its indexer (see below). No grammar is compiled in: a grammar
+not yet on the machine is fetched the first time a file of its language is read (see
+"Grammars" below).
 
 **Checks.** CI's `check` job runs these on Linux, macOS and Windows:
 
 - `cargo fmt --all --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
-- `LEYLINE_REQUIRE_TOOLS=1 cargo test --workspace --no-fail-fast`
+- `scripts/test-grammars.sh`, then
+  `LEYLINE_REQUIRE_TOOLS=1 cargo test --workspace --no-fail-fast`
 
 and these on Linux only:
 
@@ -42,6 +45,17 @@ and these on Linux only:
   outside its own, and the domain and the use cases reach nothing outside the program.
   Every crate is sorted into layers but `leyline-platform` and `leyline-testkit`. The
   layers and the rule are in [docs/layers.md](docs/layers.md).
+
+Run `scripts/test-grammars.sh` once before the first `cargo test`. It builds the grammars
+the tests load into `target/test-grammars`, or into `$CARGO_TARGET_DIR/test-grammars`
+when `CARGO_TARGET_DIR` is set: the core fetches each grammar's source at the commit it
+pins, with `git`, and compiles it with a C compiler, so the script needs `git`, a C
+compiler and the network. It does nothing for a grammar already built; run it again when
+the core's version changes. `.cargo/config.toml` sets `LEYLINE_GRAMMARS` for cargo to
+`target/test-grammars` in the repository, and only to that, so no test fetches anything.
+With `CARGO_TARGET_DIR` set, set `LEYLINE_GRAMMARS` yourself to
+`$CARGO_TARGET_DIR/test-grammars`; a variable already set wins over the config. Without
+the folder, the tests fail and name the script.
 
 With `LEYLINE_REQUIRE_TOOLS=1`, a test that lacks a tool fails instead of saying it did
 not run. The tools are ruff 0.15.4 and ormolu 0.9.0.0. A test that cannot run on a
@@ -76,7 +90,7 @@ is found through `LEYLINE_NPM`, then `PATH`; `node` through `LEYLINE_NODE`, then
 `PATH`). It keeps the copy only once it gives the pinned version and, run isolated as
 any other command runs it, indexes a one-file tree into an index that holds that file.
 It needs no repository; run again, it says `already installed` and fetches
-nothing. Deleting the folder undoes it. When it cannot install, it says why on one line
+nothing. Deleting the `indexers` folder undoes it. When it cannot install, it says why on one line
 and exits 1; for a missing program, a second line says what to install or which
 variable to set (`Install node or set LEYLINE_NODE.`), and for a variable that names
 something that cannot be run, to correct or unset it (`Correct or unset
@@ -100,9 +114,55 @@ holds under the name `python` is not proven.
 
 The indexer is found in this order: the path its variable gives (for Python,
 `LEYLINE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first
-on `PATH`. No other command installs or fetches anything: `diff`, `index`, `show`, the
+on `PATH`. No other command installs an indexer: `diff`, `index`, `show`, the
 questions and `doctor` never do, and a command that needs the half and cannot have it fails and says
-to run `leyline setup`.
+to run `leyline setup`. The one other thing fetched is a grammar, at its first use (below).
+
+**Grammars.** No grammar is compiled into Leyline. Each language's grammar is a shared
+library, loaded at run time through `sorcerer-core` 0.17.1, the monorepo's core crate, at
+the revision its `languages/<name>/SOURCES` names. Only the grammar comes from the core:
+the rules a language is read with stay in `languages/<name>/`. By default the libraries
+are in the user's cache, which the monorepo's other tools share: on Linux and macOS,
+`$XDG_CACHE_HOME/sorcerer/grammars`, else `~/.cache/sorcerer/grammars` (on macOS too,
+not `~/Library/Caches`); on Windows, `%LOCALAPPDATA%\sorcerer\grammars`. A grammar that
+is not there is fetched the first time a file of its language is parsed, after one line
+on stderr:
+
+```text
+leyline: fetching the python grammar (first use on this machine)
+```
+
+The core downloads the library built for the system from the monorepo's GitHub release
+for its version, and keeps it only when its SHA-256 matches the one in the same release.
+When that fails, it fetches the grammar's source at the pinned revision with `git` and
+compiles it with the first of `cc`, `gcc` and `clang` on `PATH`. So the first run that
+reads a language needs the network, and `git` and a C compiler where the download cannot
+be had. A grammar already in the cache prints nothing and fetches nothing. A library in
+the cache is trusted by its name, which holds the revision, the grammar format, the
+system and the processor. A repository's own language files (`.sorcerer/languages`)
+are never read, so a repository cannot choose a grammar. A relative `XDG_CACHE_HOME`,
+`HOME` or `LOCALAPPDATA` is ignored, as if unset, so that the cache is never inside the
+repository being read. When one of git's own repository variables is set, as git sets
+`GIT_DIR` for a hook, the build from source is not tried, since the core's `git` would
+act on that repository; only the download is.
+
+When `LEYLINE_GRAMMARS` names a folder, grammars are loaded from that folder only, and
+nothing is ever fetched or built. The folder has the cache's layout, so a copy of the
+cache works: that is how to prepare a machine with no network. The copy must come from a
+machine of the same system, processor and grammar format, since a library's name holds
+all three. The path must be absolute: a relative one would be read from the directory
+leyline runs in, normally the repository being read, so every command that parses
+refuses it, saying so, and `doctor` says each grammar is not known. Empty, the variable
+is as if unset. Inside this repository, `cargo run` is in folder mode, since
+`.cargo/config.toml` sets the variable for it as for the tests.
+
+A grammar that cannot be had stops the command: nothing on stdout, exit status 1, and on
+stderr `leyline: the python grammar could not be had: ` and the reason, which says what
+to install or set (with `LEYLINE_GRAMMARS`, `<folder> has no python grammar`). A command
+never goes on without a file's definitions. A command that parses nothing, such as
+`doctor`, needs no grammar. In `city --watch`, a failure the core remembers for the
+process (a download that failed on a machine with no C compiler, a library that would not
+load) lasts until the command is started again.
 
 List the definitions at a revision (`--at`, default `HEAD`), optionally only those in a
 file or under a directory. The path is read like git reads one: relative to the directory
@@ -693,7 +753,13 @@ repository's git directory, the store and the dependency file beside it (each
 an indexer, where it was found and which way (`by LEYLINE_SCIP_PYTHON`, `installed by
 setup`, `on PATH`) and the version it gives, with `(setup installs V)` when that is not
 the pinned version, or why it was not found; then, indented, whether `setup`'s copy is
-installed and its folder, and each helper, found or not:
+installed and its folder, and each helper, found or not; and last, for every language,
+where its grammar's library is and whether it is there: `there (PATH)`, `not on this
+machine (fetched at first use)`, `not in FOLDER` when `LEYLINE_GRAMMARS` names a folder,
+or `not known (WHY)` when where it would be cannot be told, as when no cache folder is
+named (no `XDG_CACHE_HOME` or `HOME`; on Windows, no `LOCALAPPDATA`). `doctor` fetches
+no grammar. In the library's name, `<key>` stands for 16 hex digits made from the
+revision, the grammar format, the system and the processor:
 
 ```console
 $ leyline doctor
@@ -701,16 +767,25 @@ repository: /home/me/shop/.git
 store: schema 6 (/home/me/shop/.git/leyline/store.db)
 dependency file: absent (/home/me/shop/.git/leyline/store.deps.db)
 haskell: no indexer
+  grammar: not on this machine (fetched at first use)
 javascript: no indexer
+  grammar: not on this machine (fetched at first use)
 json: no indexer
+  grammar: not on this machine (fetched at first use)
 markdown: no indexer
+  grammar: not on this machine (fetched at first use)
 python: scip-python found at /home/me/.cache/leyline/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python (installed by setup), version 0.6.8
   setup's copy: installed in /home/me/.cache/leyline/indexers/python/scip-python-0.6.8
   node: found at /usr/bin/node
+  grammar: there (/home/me/.cache/sorcerer/grammars/python-<key>.so)
 rust: no indexer
+  grammar: not on this machine (fetched at first use)
 toml: no indexer
+  grammar: not on this machine (fetched at first use)
 tsx: no indexer
+  grammar: not on this machine (fetched at first use)
 typescript: no indexer
+  grammar: not on this machine (fetched at first use)
 ```
 
 All but `setup` take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR`
@@ -786,4 +861,4 @@ since.
   point for discussion, not a settled spec. Open questions include whether Leyline is a
   standalone app or an add-on to VS Code, Neovim and other editors.
 
-The code is under the Apache License 2.0: see [`LICENSE`](LICENSE), and [`NOTICE`](NOTICE) for the grammars and queries it ships.
+The code is under the Apache License 2.0: see [`LICENSE`](LICENSE), and [`NOTICE`](NOTICE) for the language queries it takes from other projects.

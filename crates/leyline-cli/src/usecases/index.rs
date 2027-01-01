@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -46,8 +47,8 @@ pub(crate) enum Retry {
 /// dependency half of each revision, resolved again as typed, once a commit, in the order
 /// given, after forgetting the failures remembered for its tree when asked to retry. The
 /// first half that cannot be had fails the command, and the history indexed stays.
-pub(crate) fn index<R, S, N, D, W, I, T>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn index<R, S, N, D, W, I, T, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     typed_revisions: &T,
     request: &Request,
@@ -60,6 +61,7 @@ where
     W: Workplace,
     I: Indexers,
     T: TypedRevisions,
+    G: Grammars,
 {
     let history = index_revs(reading, &request.tips)?;
     let halves = match &request.deps {
@@ -78,8 +80,8 @@ where
 /// The halves of each revision of `request`, a commit named twice once, under its first
 /// name; with [`Retry::ForgetFailures`], the failures remembered for a revision's tree
 /// forgotten just before its half is asked.
-fn halves_of_each<R, N, D, W, I, T>(
-    view: &RepoView<'_, R, N>,
+fn halves_of_each<R, N, D, W, I, T, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     typed_revisions: &T,
     request: &Request,
@@ -92,6 +94,7 @@ where
     W: Workplace,
     I: Indexers,
     T: TypedRevisions,
+    G: Grammars,
 {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();

@@ -29,7 +29,10 @@
 #     std::time::SystemTime, Instant::now, Utc::now, Local::now, std::io::stdin,
 #     reqwest, canonicalize (also as items of a `use std::{...}` group);
 #   - in domain/, ports/ and usecases/: println!, print!, eprintln!, eprint!, dbg!,
-#     io::stdout, io::stderr.
+#     io::stdout, io::stderr;
+#   - in domain/, ports/ and usecases/: sorcerer_core::adapters, where the core loads
+#     grammars and reaches the disk and the network (also as an item of a
+#     `use sorcerer_core::{...}` group). The core's domain and ports pass.
 #
 # The check matches text, not meanings. A refused name in a string, or in a comment
 # at the end of a line of code outside a `use`, is refused all the same. An alias
@@ -181,6 +184,8 @@ sub judge_path {
     own($n[$i], $p[$i][1], join("::", ("super") x $k, $n[$i])) if $k == $depth && $i < @n;
   } elsif ($n[0] =~ /^sorcerer_leyline(?:_\w+)?\z/) {
     other($n[0], $n[1], $p[1][1]) if @p > 1;
+  } elsif ($n[0] eq "sorcerer_core" && @n > 1 && $n[1] eq "adapters" && $inner) {
+    found($p[0][1], "sorcerer_core::adapters");
   }
   io_names(@p);
 }
@@ -266,6 +271,9 @@ sub check_file {
     own($name, $off, "$chain$name") if $k == $depth;
   }
   while ($text =~ /(?<!\w)(sorcerer_leyline(?:_\w+)?)::(\w+|\*)/g) { other($1, $2, $-[2]) }
+  if ($inner) {
+    while ($text =~ /(?<!\w)sorcerer_core::adapters\b/g) { found($-[0], "sorcerer_core::adapters") }
+  }
   if ($layer eq "domain" || $layer eq "usecases") {
     while ($text =~ /\bstd::(fs|process|env|net)\b/g) { found($-[0], "std::$1") }
     for my $name ("std::time::SystemTime", "Instant::now", "Utc::now", "Local::now",

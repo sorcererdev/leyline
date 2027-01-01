@@ -8,6 +8,7 @@ use sorcerer_leyline_history::{
     BlobId, Change, CommitId, CommitInfo, Error, Folder, IgnoreSet, Options, Repo, TreeListing,
     index_history,
 };
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_store::Oid;
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -31,11 +32,13 @@ fn index_history_runs_over_a_repository_that_is_not_repo() {
     let repo = Repo::discover(test_repo.path()).unwrap();
     let tips = [repo.resolve(&tip).unwrap()];
     let mut store = open_store(&dir, "over-repo.db");
-    let over_repo = index_history(&repo, &mut store, &tips, &Options::default()).unwrap();
+    let over_repo =
+        index_history(&repo, &mut store, grammars(), &tips, &Options::default()).unwrap();
 
     let counted = Counted::new(Repo::discover(test_repo.path()).unwrap());
     let mut store = open_store(&dir, "over-counted.db");
-    let over_counted = index_history(&counted, &mut store, &tips, &Options::default()).unwrap();
+    let over_counted =
+        index_history(&counted, &mut store, grammars(), &tips, &Options::default()).unwrap();
 
     assert_eq!(over_counted, over_repo);
     assert!(over_counted.events > 0);
@@ -58,7 +61,7 @@ fn the_parallel_parse_reads_through_the_readers() {
     let tips = [counted.repo.resolve(&tip).unwrap()];
     let mut store = open_store(&dir, "fresh.db");
 
-    index_history(&counted, &mut store, &tips, &Options::default()).unwrap();
+    index_history(&counted, &mut store, grammars(), &tips, &Options::default()).unwrap();
 
     assert!(counted.readers_taken() >= 1);
     assert!(counted.blobs_read_through_readers() >= 40);

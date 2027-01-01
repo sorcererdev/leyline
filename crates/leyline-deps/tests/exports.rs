@@ -6,6 +6,7 @@ mod common;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::{DefId, Graph, Use, config_of, graph};
+use sorcerer_leyline_lang::adapters::testing::ready;
 use sorcerer_leyline_lang::{Budget, parse_file};
 
 use common::{parse_read, positions_of, python, rules, tree_files};
@@ -986,7 +987,7 @@ fn export_entries_are_found() {
         .exports
         .as_deref()
         .expect("python gives exports");
-    let parsed = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    let parsed = parse_file(ready("python"), src.as_bytes(), Budget::unlimited()).unwrap();
     let ranges = parsed.captured(query, "entry").unwrap();
     let entries: Vec<&str> = ranges.iter().map(|r| &src[r.clone()]).collect();
     assert_eq!(entries, ["a", "b", "c"]);
@@ -996,9 +997,13 @@ fn export_entries_are_found() {
         assert_eq!(src.as_bytes()[r.end], b'"');
     }
     // A query that does not compile for the grammar is refused when checked.
-    assert!(python().check_query("(no_such_node) @entry").is_err());
+    assert!(
+        ready("python")
+            .check_query("(no_such_node) @entry")
+            .is_err()
+    );
     // A budget already spent is over budget.
-    let mut late = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    let mut late = parse_file(ready("python"), src.as_bytes(), Budget::unlimited()).unwrap();
     late.set_budget(Budget::seconds(0.0));
     assert!(late.captured(query, "entry").is_err());
 }
@@ -1010,7 +1015,7 @@ fn entries_of(src: &str) -> Vec<String> {
         .exports
         .as_deref()
         .expect("python gives exports");
-    let parsed = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    let parsed = parse_file(ready("python"), src.as_bytes(), Budget::unlimited()).unwrap();
     let ranges = parsed.captured(query, "entry").unwrap();
     ranges.iter().map(|r| src[r.clone()].to_string()).collect()
 }

@@ -1,12 +1,13 @@
 //! Rust's definitions and their addresses, found by the generic extractor from the data
 //! files alone.
 
-use sorcerer_leyline_lang::{Language, address, analyze, container_name, own_name, parse_address};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Ready, address, analyze, container_name, own_name, parse_address};
 
 const PATH: &str = "src/shop.rs";
 
-fn rs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("rust").unwrap()
+fn rs() -> &'static Ready {
+    testing::ready("rust")
 }
 
 /// Each definition of `src` as its address in `src/shop.rs` and its kind.
@@ -420,7 +421,7 @@ fn files_and_tests_are_the_language_s() {
     // directory named `target` can hold source.
     assert_eq!(lang("target/debug/build/out.rs"), Some("rust"));
     assert_eq!(lang("src/target/mod.rs"), Some("rust"));
-    assert_eq!(rs().test_paths(), ["tests/", "benches/"]);
+    assert_eq!(rs().language().test_paths(), ["tests/", "benches/"]);
 }
 
 /// The definitions whose `shape` differs between `a` and `b`, which must have the same

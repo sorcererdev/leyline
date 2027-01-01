@@ -115,7 +115,7 @@ struct Ran {
 
 impl Clone {
     fn run(&self, args: &[&str], threads: Option<u32>) -> Ran {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
+        let mut cmd = crate::common::leyline_program();
         isolated(&mut cmd)
             .arg("-C")
             .arg(&self.repo)

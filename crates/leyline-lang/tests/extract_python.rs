@@ -1,9 +1,8 @@
-use sorcerer_leyline_lang::{
-    Definition, FileDefs, Hash, Language, address, analyze, parse_address,
-};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Definition, FileDefs, Hash, Ready, address, analyze, parse_address};
 
-fn py() -> &'static Language {
-    sorcerer_leyline_lang::by_name("python").unwrap()
+fn py() -> &'static Ready {
+    testing::ready("python")
 }
 
 fn def<'a>(f: &'a FileDefs, name: &str) -> &'a Definition {

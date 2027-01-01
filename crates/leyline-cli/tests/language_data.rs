@@ -16,7 +16,8 @@ use common::run_in;
 use sorcerer_leyline_dupes::{ALIKE_RUN, Level, Params, definitions_with, report};
 use sorcerer_leyline_history::params::DUPES_MIN_SIZE;
 use sorcerer_leyline_history::{Options, Repo, index_history};
-use sorcerer_leyline_lang::{Language, analyze};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Grammars, Language, NoGrammar, Ready, analyze};
 use sorcerer_leyline_store::{Oid, SqliteStore, Store};
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -28,11 +29,27 @@ const TAGS: &str = include_str!("../../../languages/python/tags.scm");
 const TOTAL: &str = "def total(items):\n    result = 0\n    for item in items:\n        \
                      result += item.price * item.count\n    return result\n";
 
-/// The language as it was before its tags query was edited: a function was a `routine`.
-fn old_language() -> Language {
+/// The language as it was before its tags query was edited, ready to parse: a function
+/// was a `routine`.
+fn old_ready() -> &'static Ready {
     let tags = TAGS.replace("@definition.function", "@definition.routine");
     assert_ne!(tags, TAGS);
-    sorcerer_leyline_lang::for_test(NAME, NAME, CONFIG, &tags)
+    let grammar = testing::ready(NAME);
+    let old = sorcerer_leyline_lang::for_test(NAME, grammar, CONFIG, &tags);
+    Box::leak(Box::new(old))
+}
+
+/// The tests' grammars, with one language made for the test ready as it was made.
+struct WithOld(&'static Ready);
+
+impl Grammars for WithOld {
+    fn ready(&self, language: &'static Language) -> Result<&'static Ready, NoGrammar> {
+        if std::ptr::eq(language, self.0.language()) {
+            Ok(self.0)
+        } else {
+            testing::grammars().ready(language)
+        }
+    }
 }
 
 /// A history of three commits, and every blob in it as (blob id, contents): `total` is
@@ -72,7 +89,13 @@ fn history() -> (TestRepo, Vec<String>, Vec<(String, String)>) {
 /// The store a binary with the old data files left at `path`: each blob's definitions
 /// as `old` extracts them, recorded under `old`'s fingerprint, and the history indexed
 /// with those definitions in the cache. Gives the number of commits processed.
-fn store_built_under(old: &Language, path: &Path, r: &TestRepo, blobs: &[(String, String)]) -> u32 {
+fn store_built_under(
+    old_ready: &'static Ready,
+    path: &Path,
+    r: &TestRepo,
+    blobs: &[(String, String)],
+) -> u32 {
+    let old = old_ready.language();
     let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
         .iter()
         .map(|l| {
@@ -86,7 +109,7 @@ fn store_built_under(old: &Language, path: &Path, r: &TestRepo, blobs: &[(String
         .collect();
     let mut store = SqliteStore::open(path, &languages).unwrap();
     for (blob, contents) in blobs {
-        let defs = analyze(old, contents.as_bytes());
+        let defs = analyze(old_ready, contents.as_bytes());
         assert!(defs.defs.iter().any(|d| d.kind == "routine"));
         assert!(defs.defs.iter().all(|d| d.kind != "function"));
         let blob = Oid::from_hex(blob).unwrap();
@@ -96,13 +119,21 @@ fn store_built_under(old: &Language, path: &Path, r: &TestRepo, blobs: &[(String
     }
     let repo = Repo::discover(r.path()).unwrap();
     let head = repo.resolve("HEAD").unwrap();
-    let summary = index_history(&repo, &mut store, &[head], &Options::default()).unwrap();
+    let summary = index_history(
+        &repo,
+        &mut store,
+        testing::grammars(),
+        &[head],
+        &Options::default(),
+    )
+    .unwrap();
     summary.processed
 }
 
 #[test]
 fn a_store_built_under_other_language_data_answers_as_a_fresh_one() {
-    let old = old_language();
+    let old_ready = old_ready();
+    let old = old_ready.language();
     let real = sorcerer_leyline_lang::by_name(NAME).unwrap();
     assert_eq!(
         old.config.normalization_version,
@@ -130,7 +161,7 @@ fn a_store_built_under_other_language_data_answers_as_a_fresh_one() {
     for (n, args) in commands.iter().enumerate() {
         let fresh = run_in(&dir.path().join(format!("fresh{n}.db")), &r, args, 0);
         let stale = dir.path().join(format!("stale{n}.db"));
-        assert_eq!(store_built_under(&old, &stale, &r, &blobs), 3);
+        assert_eq!(store_built_under(old_ready, &stale, &r, &blobs), 3);
         let answer = run_in(&stale, &r, args, 0);
         assert_eq!(answer.stdout, fresh.stdout, "{args:?}");
         assert_eq!(answer.stderr, fresh.stderr, "{args:?}");
@@ -178,7 +209,8 @@ fn a_store_built_under_the_same_language_data_is_kept() {
 /// copy with one number changed is no copy at the values level.
 #[test]
 fn dupes_runs_for_a_language_with_no_likeness_or_tests_data() {
-    let old: &'static Language = Box::leak(Box::new(old_language()));
+    let old_ready = old_ready();
+    let old = old_ready.language();
     assert!(old.test_paths().is_empty());
     let (r, _, blobs) = history();
     r.write("tests/test_c.py", TOTAL);
@@ -192,7 +224,7 @@ fn dupes_runs_for_a_language_with_no_likeness_or_tests_data() {
     }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("old.db");
-    assert_eq!(store_built_under(old, &path, &r, &blobs), 4);
+    assert_eq!(store_built_under(old_ready, &path, &r, &blobs), 4);
     let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
         .iter()
         .map(|l| {
@@ -210,6 +242,7 @@ fn dupes_runs_for_a_language_with_no_likeness_or_tests_data() {
     let defs = definitions_with(
         &repo,
         &store,
+        &WithOld(old_ready),
         &head,
         &Options::default(),
         ALIKE_RUN,

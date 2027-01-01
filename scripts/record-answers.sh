@@ -46,6 +46,12 @@
 # The stores and the working folders are removed at the end; the pages the `city`
 # commands wrote stay, in OUT/pages/, and are part of the recording.
 #
+# The program reads with the tests' grammars, never the user's: LEYLINE_GRAMMARS must be
+# set, not empty, an absolute path, and name a folder that is there (the one
+# `scripts/test-grammars.sh` builds), or the script stops with exit 1 before the program
+# is started. Unset, the program would fetch grammars over the network into the user's
+# cache, and its first recorded stderr would say so.
+#
 # Usage: scripts/record-answers.sh PROGRAM CORPORA OUT [--with-indexer]
 #   PROGRAM  a built leyline (target/release/leyline)
 #   CORPORA  the folder holding the clones httpx, olifant and django (target/corpora)
@@ -69,6 +75,14 @@ fi
 PROGRAM=${positional[0]}
 CORPORA=${positional[1]}
 OUT=${positional[2]}
+
+case ${LEYLINE_GRAMMARS:-} in
+  /*) [ -d "$LEYLINE_GRAMMARS" ] ;;
+  *) false ;;
+esac || {
+  echo "record-answers.sh: LEYLINE_GRAMMARS must name, as an absolute path, the folder of grammars scripts/test-grammars.sh builds (it is \"${LEYLINE_GRAMMARS:-}\"); without it the program would fetch grammars over the network into the user's cache" >&2
+  exit 1
+}
 
 [ -x "$PROGRAM" ] || { echo "record-answers.sh: $PROGRAM is not a program" >&2; exit 1; }
 PROGRAM=$(cd "$(dirname "$PROGRAM")" && pwd)/$(basename "$PROGRAM")

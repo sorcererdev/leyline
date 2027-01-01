@@ -7,6 +7,14 @@ It is a cache. Everything in it is computed from the repository's objects and th
 engine's rules, and nothing else is kept there. It is safe to delete at any time: the
 next command computes again what it needs.
 
+The record of versions (`docs/design/2026-12-30-the-record-of-versions.md`) is to be
+another file with the opposite promise: it cannot be computed again, and is never safe to
+delete. So it does not lie here, but in the user's own folder. No command writes it yet.
+Beside the store, in the same `leyline` directory, is only the mark by which a project finds its
+record: the file `record`. Leave it when you delete the store. Without it a project is
+known by its first commit and its remote address. One that lacks either, or had two addresses,
+begins a new record.
+
 ## What it holds
 
 - For each blob read, under each language: its definitions, as `defs` prints them
@@ -55,9 +63,10 @@ old and new results are never mixed.
      directories are left out, what is a definition and what a module is called.
 
    It does not cover `DUPES_MIN_SIZE` (it changes no lineage) or `--file-budget` (a run
-   either fails or gives the result any other budget gives). A grammar is a compiled
-   dependency: a change to one that changes a hash comes with a new normalisation
-   version.
+   either fails or gives the result any other budget gives), or the grammar: a grammar
+   is loaded at run time at the revision the core pins, and the core is required at
+   exactly one version, so a new grammar comes only with a new core, and a change to
+   one that changes a hash comes with a new normalisation version.
 3. **A shallow clone that was deepened.** A commit whose parent is missing from the
    repository is indexed as if it had none, and is marked. When a later run finds a
    marked commit whose parents are now all present, every commit, state and event is

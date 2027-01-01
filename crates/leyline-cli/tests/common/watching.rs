@@ -20,6 +20,11 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// The pause between two asks.
 const PAUSE: Duration = Duration::from_millis(50);
 
+/// How long the stream must send nothing for [`Watching::at_rest`]: five times the
+/// command's quiet time (`QUIET`, 200 ms, in `src/adapters/live/follow.rs`), and the
+/// same second that [`Watching::stays`] watches.
+const REST: Duration = Duration::from_secs(1);
+
 /// One response, as read off the socket.
 pub struct Reply {
     pub status: u16,
@@ -71,7 +76,7 @@ pub fn watch_env(h: &History, args: &[&str], env: &[(&str, OsString)]) -> Watchi
 /// of the repository, or with the store elsewhere.
 pub fn watch_with(dir: &Path, store: &Path, args: &[&str], env: &[(&str, OsString)]) -> Watching {
     start(
-        Command::new(env!("CARGO_BIN_EXE_leyline")),
+        crate::common::leyline_program(),
         dir,
         store,
         args,
@@ -84,7 +89,7 @@ pub fn watch_with(dir: &Path, store: &Path, args: &[&str], env: &[(&str, OsStrin
 /// later write of the command to stderr fails.
 pub fn watch_stderr_closed(h: &History, args: &[&str]) -> Watching {
     start(
-        Command::new(env!("CARGO_BIN_EXE_leyline")),
+        crate::common::leyline_program(),
         h.r.path(),
         &h.store(),
         args,
@@ -106,7 +111,7 @@ enum Stderr {
 /// own limit is left as it is. `None`, and nothing started, where a process has no such
 /// limit to lower ([`testing::limit_open_files`]).
 pub fn watch_with_open_files(h: &History, args: &[&str], open_files: u64) -> Option<Watching> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
+    let mut cmd = crate::common::leyline_program();
     if !testing::limit_open_files(&mut cmd, open_files) {
         return None;
     }
@@ -240,6 +245,45 @@ impl Watching {
                 && s["number"].as_u64().is_some_and(|n| n > after)
                 && s["reach"] != "working"
         })
+    }
+
+    /// Waits until the command is at rest, and gives its state then: no answer is being
+    /// worked out (the state is neither `working` nor `first`), and the stream of events
+    /// has sent no message for [`REST`]. Fails, with the last state seen, after 30
+    /// seconds.
+    ///
+    /// Why it exists: where the system watches each directory on its own (inotify, on
+    /// Linux), a reading that watches a directory for the first time owes one more
+    /// reading, a quiet time later, for what may have changed between the walk that found
+    /// the directory and its watch. That reading says `working` (`first` while there is
+    /// no answer yet) and then what it found, about 200 ms after the answer before it; a
+    /// change made while it reads can owe one more. A test that looks once at the state,
+    /// or watches for silence, just after an answer can land inside it. Where the tree is
+    /// watched whole (macOS, Windows), nothing is owed this way.
+    ///
+    /// The stretch, 1 s, is five times the quiet time that the owed reading waits before
+    /// it begins, which leaves room for a loaded machine; and it is the second that
+    /// [`Watching::stays`] watches, so that a message `stays` would catch from what came
+    /// before is caught here first. Call it before the action a test is about, never
+    /// after it: after it, it would wait out the very message the test exists to catch.
+    pub fn at_rest(&self) -> Value {
+        let start = Instant::now();
+        let mut events = self.events();
+        let mut last: Value = serde_json::from_str(&events.next_message()).unwrap();
+        loop {
+            match events.message_within(REST) {
+                Some(line) => {
+                    let text = line.strip_prefix("data: ").unwrap_or(&line).trim_end();
+                    last = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {line}"));
+                }
+                None if last["state"] != "working" && last["state"] != "first" => return last,
+                None => {}
+            }
+            assert!(
+                start.elapsed() < PATIENCE,
+                "waited 30 s for the command to be at rest; the last state: {last}"
+            );
+        }
     }
 
     /// Watches for one second: the state is `following` with the number `number`, and

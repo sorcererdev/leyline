@@ -3,13 +3,13 @@
 
 use std::ops::Range;
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{
-    Budget, Idents, ImportShape, ImportStatement, Language, ParsedFile, Written, for_test,
-    parse_file,
+    Budget, Idents, ImportShape, ImportStatement, ParsedFile, Ready, Written, for_test, parse_file,
 };
 
-fn py() -> &'static Language {
-    sorcerer_leyline_lang::by_name("python").unwrap()
+fn py() -> &'static Ready {
+    testing::ready("python")
 }
 
 fn parsed(src: &str) -> ParsedFile<'_> {
@@ -178,7 +178,7 @@ fn assert_write_is_the_written_names(p: &ParsedFile, with_members: &[(usize, &st
 
 /// A language on the Python grammar that finds classes and functions, with this
 /// `keep_name` and these rules.
-fn synthetic(keep_name: &str, rules: &str) -> Language {
+fn synthetic(keep_name: &str, rules: &str) -> Ready {
     let config = format!(
         r#"name = "synthetic"
 files = []
@@ -195,7 +195,7 @@ keep_name = {keep_name}
     );
     let tags = "(class_definition name: (identifier) @name) @definition.class\n\
                 (function_definition name: (identifier) @name) @definition.function\n";
-    for_test("synthetic", "python", &config, tags)
+    for_test("synthetic", testing::ready("python"), &config, tags)
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn under_keep_name_the_own_name_is_a_written_name() {
 
 #[test]
 fn a_haskell_instance_keeps_its_name_and_the_contract_holds() {
-    let hs = sorcerer_leyline_lang::by_name("haskell").unwrap();
+    let hs = testing::ready("haskell");
     let src = "module M where\n\nclass Priced a where\n  price :: a -> Int\n\n\
                instance Priced Till where\n  price = drawer\n";
     let p = parse_file(hs, src.as_bytes(), Budget::unlimited()).unwrap();
@@ -334,7 +334,7 @@ fn meaning_text_with_keep_is_the_shape_text() {
         ],
     );
     // Haskell, whose `keep_name` holds `instance`.
-    let hs = sorcerer_leyline_lang::by_name("haskell").unwrap();
+    let hs = testing::ready("haskell");
     let src = "module M where\n\nimport Data.List (sort)\n\nclass Priced a where\n  price :: a -> Int\n\n\
                instance Priced Till where\n  price = drawer\n\nring :: Int -> Int\nring p = sort p\n";
     let p = parse_file(hs, src.as_bytes(), Budget::unlimited()).unwrap();
@@ -425,7 +425,7 @@ fn meaning_hash_separates_version_and_trailer() {
 
 #[test]
 fn deps_toml_is_registered_for_python_only() {
-    assert!(py().deps_toml().is_some());
+    assert!(py().language().deps_toml().is_some());
     assert_eq!(
         sorcerer_leyline_lang::by_name("haskell")
             .unwrap()
@@ -834,13 +834,22 @@ fn an_import_over_several_lines_is_the_same() {
 fn bare_name_drops_the_underscores_and_the_ordinal() {
     for own in ["check", "_check", "__check", "_check#2"] {
         assert_eq!(
-            sorcerer_leyline_lang::bare_name(py(), own),
+            sorcerer_leyline_lang::bare_name(py().language(), own),
             "check",
             "{own}"
         );
     }
-    assert_eq!(sorcerer_leyline_lang::bare_name(py(), "__init__"), "init__");
-    assert_eq!(sorcerer_leyline_lang::bare_name(py(), "_"), "_");
-    assert_eq!(sorcerer_leyline_lang::bare_name(py(), "__"), "__");
-    assert_eq!(sorcerer_leyline_lang::bare_name(py(), "a_b"), "a_b");
+    assert_eq!(
+        sorcerer_leyline_lang::bare_name(py().language(), "__init__"),
+        "init__"
+    );
+    assert_eq!(sorcerer_leyline_lang::bare_name(py().language(), "_"), "_");
+    assert_eq!(
+        sorcerer_leyline_lang::bare_name(py().language(), "__"),
+        "__"
+    );
+    assert_eq!(
+        sorcerer_leyline_lang::bare_name(py().language(), "a_b"),
+        "a_b"
+    );
 }

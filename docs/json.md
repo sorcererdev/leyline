@@ -923,7 +923,12 @@ whenever the repository is found; outside one it fails as every command does.
       "pinned": null,
       "reason": "no indexer",
       "setup": null,
-      "helpers": null
+      "helpers": null,
+      "grammar": {
+        "state": "absent",
+        "path": "/home/me/.cache/sorcerer/grammars/haskell-<key>.so",
+        "why": null
+      }
     },
     {
       "language": "python",
@@ -942,7 +947,12 @@ whenever the repository is found; outside one it fails as every command does.
           "program": "node",
           "found": "/usr/bin/node"
         }
-      ]
+      ],
+      "grammar": {
+        "state": "there",
+        "path": "/home/me/.cache/sorcerer/grammars/python-<key>.so",
+        "why": null
+      }
     }
   ]
 }
@@ -981,6 +991,18 @@ whenever the repository is found; outside one it fails as every command does.
   - `helpers`: each program the indexer runs by name, in the order of the language's
     data: `program`, and `found`, its path, or `null` when it was not found or its
     variable names what cannot be run.
+- `grammar`, the last key of every language: where the language's grammar library is,
+  and whether it is there. Nothing is fetched to tell. It always has the three keys:
+  - `state`: `there`, the library is on the disk; `absent`, it is not; or `unknown`,
+    where it would be cannot be told.
+  - `path`: the library's path, or where it would be: in the folder `LEYLINE_GRAMMARS`
+    names when that is set and not empty, else in the user's cache (the README says
+    where on each system). The file is `<language>-<key>.<so|dylib|dll>`, the key made
+    from the grammar's revision, the grammar format, the system and the processor.
+    `null` when `unknown`.
+  - `why`: `null` unless `unknown`; then the reason, such as `there is no place for the
+    grammar cache: neither XDG_CACHE_HOME nor HOME is set` (on Windows, `LOCALAPPDATA
+    is not set`).
 
 The human output has a line for each: `repository: PATH`, `store: STATE (PATH)`,
 `dependency file: STATE (PATH)`, then for each language `LANGUAGE: no indexer`,
@@ -990,7 +1012,10 @@ ends the line when the version is not the pinned one. Under a language with an i
 indented by two spaces: `setup's copy: installed in FOLDER`, `setup's copy: not
 installed, would be in FOLDER` or `setup's copy: no folder to look in; set
 LEYLINE_HOME` (no line for a language `setup` installs nothing for); then a line for
-each helper, `PROGRAM: found at PATH` or `PROGRAM: not found`.
+each helper, `PROGRAM: found at PATH` or `PROGRAM: not found`. Every language ends
+with its grammar's line, indented by two spaces: `grammar: there (PATH)`; `grammar: not
+on this machine (fetched at first use)`; `grammar: not in FOLDER` when `LEYLINE_GRAMMARS`
+names a folder, which nothing is ever fetched into; or `grammar: not known (WHY)`.
 
 ## `leyline setup`
 

@@ -10,10 +10,11 @@ tags.scm
   locks, sha256 977c51e504548cba13fc27cb5a2edab2124cf6716a1934915d07ab99523b05a4).
 
 Grammar: tree-sitter-haskell 0.24.1, revision 97288e585b0bd44199720280d067fa35bacd81ff
-Crate used: tree-sitter-haskell 0.24.1 with tree-sitter 0.27 (loads without pinning).
-  A spike parsed all 230 Haskell files of Olifant with it: 0 of 6951 declarations
-  had a parse error. Olifant itself uses 0.23.1; the node kinds in language.toml are
-  those of 0.24.1.
+Loaded from: sorcerer-core 0.17.1, at run time, at the core's pin for this language,
+  which is the revision above. No grammar is compiled into Leyline.
+  A spike parsed all 230 Haskell files of Olifant with this version: 0 of 6951
+  declarations had a parse error. Olifant itself uses 0.23.1; the node kinds in
+  language.toml are those of 0.24.1.
 
 Formatter: ormolu 0.9.0.0 (CI installs the release binary of that version).
 

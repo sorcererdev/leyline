@@ -16,6 +16,7 @@ use sorcerer_leyline_lang::budget::Budget;
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::members::own_name;
 use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::ready::Ready;
 use sorcerer_leyline_lang::domain::registry::{Language, for_path};
 
 use crate::domain::questions::worktree::{whole_word, whole_words};
@@ -183,9 +184,9 @@ pub(crate) fn of_the_language(language: &Language, path: &str) -> bool {
 
 /// In the file `path` of the working folder's uncommitted work, changed or new, with
 /// `bytes`: each identifier leaf spelled as one of `words`, the old name and the new.
-/// The file over the file budget of `seconds` is the error.
+/// The file, parsed as `ready` parses it, over the file budget of `seconds` is the error.
 pub(crate) fn uncommitted_in(
-    language: &'static Language,
+    ready: &'static Ready,
     path: &str,
     bytes: &[u8],
     words: [&str; 2],
@@ -195,7 +196,7 @@ pub(crate) fn uncommitted_in(
         path: path.to_string(),
         seconds,
     };
-    let parsed = parse_file(language, bytes, Budget::seconds(seconds)).map_err(|_| over())?;
+    let parsed = parse_file(ready, bytes, Budget::seconds(seconds)).map_err(|_| over())?;
     let leaves = leaves_of(&parsed).map_err(|_| over())?;
     let lines = Lines::new(bytes);
     let mut out = Vec::new();

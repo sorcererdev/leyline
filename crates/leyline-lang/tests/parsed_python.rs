@@ -3,13 +3,14 @@
 
 use std::path::Path;
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{
-    Budget, Hash, Idents, Language, ParsedFile, Renames, analyze, module_names,
+    Budget, Hash, Idents, ParsedFile, Ready, Renames, analyze, module_names,
     node_finding_steps_on_this_thread, normalized_text, parse_file,
 };
 
-fn py() -> &'static Language {
-    sorcerer_leyline_lang::by_name("python").unwrap()
+fn py() -> &'static Ready {
+    testing::ready("python")
 }
 
 fn parsed(src: &str) -> ParsedFile<'_> {
@@ -179,9 +180,12 @@ fn identifiers_are_in_skeleton_order() {
 
 #[test]
 fn module_names_drop_leading_directories_and_init() {
-    assert_eq!(module_names(py(), "src/a/b.py"), ["src.a.b", "a.b", "b"]);
-    assert_eq!(module_names(py(), "a/__init__.py"), ["a"]);
-    assert_eq!(module_names(py(), "b.py"), ["b"]);
+    assert_eq!(
+        module_names(py().language(), "src/a/b.py"),
+        ["src.a.b", "a.b", "b"]
+    );
+    assert_eq!(module_names(py().language(), "a/__init__.py"), ["a"]);
+    assert_eq!(module_names(py().language(), "b.py"), ["b"]);
 }
 
 #[test]

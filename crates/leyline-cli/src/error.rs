@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use sorcerer_leyline_deps::domain::unavailable::Unavailable;
 use sorcerer_leyline_dupes::error::GatherError;
 use sorcerer_leyline_history::error::Error as HistoryError;
+use sorcerer_leyline_lang::ports::grammars::NoGrammar;
 use sorcerer_leyline_store::error::StoreError;
 
 use crate::domain::deps_request::Without;
@@ -24,6 +25,8 @@ pub(crate) enum Error {
     History(HistoryError),
     /// What the store could not do: open, read or write the store file.
     Store(StoreError),
+    /// A file of a language is to be parsed, and the language's grammar cannot be had.
+    NoGrammar(NoGrammar),
     /// A target that names no definition (`found` empty) or several: the addresses of
     /// those it names, in the order found.
     NotOne { target: String, found: Vec<String> },
@@ -185,6 +188,12 @@ pub(crate) enum Unfollowed {
 impl From<HistoryError> for Error {
     fn from(e: HistoryError) -> Error {
         Error::History(e)
+    }
+}
+
+impl From<NoGrammar> for Error {
+    fn from(e: NoGrammar) -> Error {
+        Error::NoGrammar(e)
     }
 }
 

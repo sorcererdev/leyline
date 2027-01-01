@@ -14,7 +14,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Mutex, MutexGuard};
 
 use sorcerer_leyline_platform::paths;
@@ -80,7 +79,7 @@ fn expected_path(n: usize) -> PathBuf {
 /// `leyline -C <repo> --store <store> <args>` with this process's environment (the
 /// indexer included), expecting success: stdout.
 fn mj(repo: &Path, store: &Path, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(env!("CARGO_BIN_EXE_leyline"))
+    let out = crate::common::leyline_program()
         .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)

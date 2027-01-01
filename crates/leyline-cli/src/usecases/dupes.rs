@@ -11,6 +11,7 @@ use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::domain::params::DUPES_MIN_SIZE;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_lang::domain::registry::for_path;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -57,14 +58,15 @@ pub(crate) enum WholeSizes {
 /// leaves out the files of data languages unless asked for, finds the families and keeps
 /// those with a member under the PATH; last, only when wanted, each definition's whole
 /// size.
-pub(crate) fn dupes<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn dupes<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     request: &Request,
 ) -> Result<Dupes, Error>
 where
     R: Repository,
     S: Store + LineageStore,
     N: Notes,
+    G: Grammars,
 {
     index_revs(reading, std::slice::from_ref(&request.commit))?;
     let mut definitions = gathered(reading, &request.commit)?;
@@ -106,17 +108,27 @@ where
 /// The commit's definitions with what finding families needs of each, read from the
 /// store and a parse of each file. A file over its budget fails with the budget's
 /// seconds, which its failure names.
-fn gathered<R, S, N>(reading: &Reading<'_, R, S, N>, commit: &CommitId) -> Result<Vec<Def>, Error>
+fn gathered<R, S, N, G>(
+    reading: &Reading<'_, R, S, N, G>,
+    commit: &CommitId,
+) -> Result<Vec<Def>, Error>
 where
     R: Repository,
     S: Store + LineageStore,
+    G: Grammars,
 {
     let view = &reading.view;
-    definitions(view.repo, &*reading.store, commit, view.options, ALIKE_RUN).map_err(|failed| {
-        Error::Gather {
-            failed,
-            budget_seconds: view.options.file_budget_seconds,
-        }
+    definitions(
+        view.repo,
+        &*reading.store,
+        view.grammars,
+        commit,
+        view.options,
+        ALIKE_RUN,
+    )
+    .map_err(|failed| Error::Gather {
+        failed,
+        budget_seconds: view.options.file_budget_seconds,
     })
 }
 

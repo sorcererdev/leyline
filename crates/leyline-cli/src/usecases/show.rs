@@ -16,6 +16,7 @@ use sorcerer_leyline_history::usecases::syntactic::{defs_at, index_tree};
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::normalize::{Idents, normalized_text};
 use sorcerer_leyline_lang::domain::registry::{Language, by_name};
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::domain::lineage::LineageId;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
@@ -54,8 +55,8 @@ type Lineages = BTreeMap<(String, u32), LineageId>;
 /// half of its language is asked, at a commit only: when `deps.run`, the indexer may run
 /// and a half that cannot be had fails; a half that does not hold the definition is an
 /// answer.
-pub(crate) fn show<R, S, N, D, W, I>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn show<R, S, N, D, W, I, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     request: &Request,
 ) -> Result<Shown, Error>
@@ -66,6 +67,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let mut definitions = definitions_indexed(reading, &request.commit)?;
     let lineages = lineages_if_indexed(reading, &request.commit)?;
@@ -75,7 +77,8 @@ where
         .and_then(|l| l.get(&(definition.path.clone(), definition.index)))
         .copied();
     let language = by_name(&definition.language).ok_or(Error::UnknownLanguage)?;
-    let normalized = normalized(reading.view.repo, language, &definition)?;
+    let view = &reading.view;
+    let normalized = normalized(view.repo, view.grammars, language, &definition)?;
     let for_def = what_the_half_gives(&reading.view, asking, request, language, &definition)?;
     Ok(Shown {
         definition,
@@ -87,17 +90,24 @@ where
 }
 
 /// Indexes the tree of `commit` into the store, says so, and reads its definitions back.
-fn definitions_indexed<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+fn definitions_indexed<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     commit: &CommitId,
 ) -> Result<Vec<DefAt>, Error>
 where
     R: Repository,
     S: Store,
     N: Notes,
+    G: Grammars,
 {
     let view = &reading.view;
-    let summary = index_tree(view.repo, &mut *reading.store, commit, view.options)?;
+    let summary = index_tree(
+        view.repo,
+        &mut *reading.store,
+        view.grammars,
+        commit,
+        view.options,
+    )?;
     view.notes.tree_indexed(&summary);
     Ok(defs_at(view.repo, &*reading.store, commit, view.options)?)
 }
@@ -105,16 +115,17 @@ where
 /// The working folder's step alone, run only when HEAD's record is stored under the
 /// options in force, then the lineages of the definitions of `commit`; `None` when the
 /// history has not been indexed.
-fn lineages_if_indexed<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+fn lineages_if_indexed<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     commit: &CommitId,
 ) -> Result<Option<Lineages>, Error>
 where
     R: Repository,
     S: Store + LineageStore,
+    G: Grammars,
 {
     let view = &reading.view;
-    index_folder_step(view.repo, &mut *reading.store, view.options)?;
+    index_folder_step(view.repo, &mut *reading.store, view.grammars, view.options)?;
     match lineages_at(view.repo, &*reading.store, commit, view.options) {
         Ok(tracked) => Ok(Some(
             tracked
@@ -127,22 +138,25 @@ where
     }
 }
 
-/// The text of `definition`, read from its blob, as `language` normalises it.
-fn normalized<R: Repository>(
+/// The text of `definition`, read from its blob, as `language` normalises it, the
+/// language made ready by `grammars`.
+fn normalized<R: Repository, G: Grammars>(
     repo: &R,
+    grammars: &G,
     language: &'static Language,
     definition: &DefAt,
 ) -> Result<String, Error> {
     let source = repo.read_blob(&definition.blob)?;
-    normalized_text(language, &source, definition.index as usize, Idents::Keep)
+    let ready = grammars.ready(language)?;
+    normalized_text(ready, &source, definition.index as usize, Idents::Keep)
         .ok_or(Error::DefinitionOutOfRange)
 }
 
 /// What the dependency half of `language` at the commit gives `definition`: not asked at
 /// the working folder; else asked, the indexer running only when `deps.run`, and then
 /// needed.
-fn what_the_half_gives<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+fn what_the_half_gives<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     request: &Request,
     language: &'static Language,
@@ -154,6 +168,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     if view.repo.folder().is_some() {
         return Ok(ForDef::NotAsked);
@@ -187,7 +202,7 @@ mod tests {
     use sorcerer_leyline_testkit::TestRepo;
 
     use super::*;
-    use crate::adapters::testing::{Bench, Heard, HeardHalf};
+    use crate::adapters::testing::{Bench, CountingGrammars, Heard, HeardHalf, RefusingGrammars};
     use crate::usecases::index_history::index_revs;
 
     const A: &str = "def target():\n    return 1\n";
@@ -216,6 +231,17 @@ mod tests {
         target: &str,
         run: bool,
     ) -> (Result<Shown, Error>, Vec<String>) {
+        let grammars = sorcerer_leyline_lang::adapters::testing::grammars();
+        show_at_head_with(bench, target, run, grammars)
+    }
+
+    /// What [`show_at_head`] gives, parsing with `grammars`.
+    fn show_at_head_with<G: Grammars>(
+        bench: &mut Bench,
+        target: &str,
+        run: bool,
+        grammars: &G,
+    ) -> (Result<Shown, Error>, Vec<String>) {
         let commit = bench.env.resolve("HEAD").unwrap();
         let mut store = bench.env.open_store().unwrap();
         let heard = Heard::default();
@@ -231,12 +257,57 @@ mod tests {
             revision: "HEAD".to_string(),
         };
         let shown = show(
-            &mut bench.reading(&mut store, &heard),
+            &mut bench.reading_with(&mut store, &heard, grammars),
             &mut half.asking(),
             &request,
         );
         drop(half);
         (shown, heard.notes())
+    }
+
+    /// The commit of `a.py` and `b.py`, with a file of no language beside them.
+    fn repo_ab_and_text() -> TestRepo {
+        let repo = TestRepo::new();
+        repo.write("a.py", A)
+            .write("b.py", B)
+            .write("notes.txt", "target\n");
+        repo.commit("ab");
+        repo
+    }
+
+    #[test]
+    fn show_in_a_repository_of_one_language_asks_for_that_language_only() {
+        let language = sorcerer_leyline_lang::domain::registry::for_path("a.py").unwrap();
+        let mut bench = Bench::new(repo_ab_and_text());
+        let counting = CountingGrammars::default();
+        let (shown, _) = show_at_head_with(&mut bench, "caller", false, &counting);
+        assert_eq!(shown.unwrap().definition.def.name, "caller");
+        // Once to index the tree, once to normalise the definition's text.
+        assert_eq!(counting.asked(), [language.name, language.name]);
+        // The tree is stored: only the definition's text is parsed.
+        let again = CountingGrammars::default();
+        let (shown, _) = show_at_head_with(&mut bench, "caller", false, &again);
+        assert_eq!(shown.unwrap().definition.def.name, "caller");
+        assert_eq!(again.asked(), [language.name]);
+    }
+
+    #[test]
+    fn a_grammar_that_cannot_be_had_stops_show_with_its_words() {
+        let language = sorcerer_leyline_lang::domain::registry::for_path("a.py").unwrap();
+        let mut bench = Bench::new(repo_ab());
+        let (shown, heard) = show_at_head_with(&mut bench, "caller", false, &RefusingGrammars);
+        let failure = crate::cli::failure::Failure::from(shown.err().expect("refused"));
+        let words = format!(
+            "leyline: the {} grammar could not be had: refused for the test",
+            language.name
+        );
+        assert_eq!((failure.code, failure.message), (1, words.clone()));
+        assert!(heard.is_empty(), "{heard:?}");
+        // The tree stored, the definition's own text is refused the same way.
+        show_at_head(&mut bench, "caller", false).0.unwrap();
+        let (shown, _) = show_at_head_with(&mut bench, "caller", false, &RefusingGrammars);
+        let failure = crate::cli::failure::Failure::from(shown.err().expect("refused"));
+        assert_eq!((failure.code, failure.message), (1, words));
     }
 
     #[test]

@@ -2,11 +2,14 @@ tags.scm
   Leyline's own, not copied: tree-sitter-rust ships a tags.scm, but it names
   methods, impl blocks and modules otherwise than the addresses here need.
 
-Grammar: tree-sitter-rust 0.24.2, revision e2bee853694a1d3e0f6ef308fe3674542fec95d7,
+Grammar: tree-sitter-rust 0.24.2, revision 77a3747266f4d621d0757825e6b11edcbf991ca5,
   licence MIT (https://github.com/tree-sitter/tree-sitter-rust). No file of it is
-  copied into this directory.
-Crate used: tree-sitter-rust 0.24.2 with tree-sitter 0.27 (loads without pinning;
-  language ABI 15).
+  copied into this directory. The crate was published from
+  e2bee853694a1d3e0f6ef308fe3674542fec95d7, which is not in the grammar's repository;
+  the tag v0.24.2 is used.
+Loaded from: sorcerer-core 0.17.1, at run time, at the core's pin for this language,
+  which is the revision above (language ABI 15). No grammar is compiled into
+  Leyline.
 
 Known extraction limits of tags.scm and the generic extractor:
 - Items inside a function body, an `extern` block or a macro call are not

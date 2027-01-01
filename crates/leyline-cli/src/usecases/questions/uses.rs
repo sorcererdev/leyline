@@ -7,6 +7,7 @@ use sorcerer_leyline_deps::domain::lists::{self, Lists, target};
 use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use crate::domain::answer::Answer;
 use crate::domain::questions::lists::{
@@ -33,8 +34,8 @@ pub(crate) struct Request {
 /// What the definition the target names uses: the tables had (the indexer run when
 /// nothing is stored, and at the working folder the folder read), the target found, then
 /// the lists of its table and, at the folder, the definitions edited inside it.
-pub(crate) fn uses<R, N, D, W, I, S, F>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn uses<R, N, D, W, I, S, F, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     store: &mut S,
     folder: &F,
@@ -48,6 +49,7 @@ where
     I: Indexers,
     S: StoreFile,
     F: WorkingFolder,
+    G: Grammars,
 {
     let from = answered_from(view, asking, store, folder, &request.asked)?;
     let target = find_target(view, store, &from, &request.target)?;

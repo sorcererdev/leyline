@@ -13,6 +13,8 @@ use sorcerer_leyline_deps::{
     through_dependency,
 };
 use sorcerer_leyline_history::{CommitId, Options, Repo, SemanticDiff, semantic_diff};
+use sorcerer_leyline_lang::adapters::testing::grammars;
+use sorcerer_leyline_lang::adapters::testing::ready;
 use sorcerer_leyline_lang::{Budget, Renames, parse_file};
 use sorcerer_leyline_store::{SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::{TestRepo, fake_indexer, helper_program};
@@ -97,7 +99,7 @@ fn run(a: &Tree, b: &Tree) -> Run {
 /// No definition of a file of `tree` is partial: each parses cleanly.
 fn assert_not_partial(tree: &Tree) {
     for (path, text) in tree.files {
-        let parsed = parse_file(python(), text.as_bytes(), Budget::unlimited()).unwrap();
+        let parsed = parse_file(ready("python"), text.as_bytes(), Budget::unlimited()).unwrap();
         for def in &parsed.defs().defs {
             assert!(!def.partial, "{path}: {} is partial in:\n{text}", def.name);
         }
@@ -143,7 +145,7 @@ fn run_with(a: &Tree, b: Option<&Tree>, renamed: Renamed) -> Run {
     let (c1, c2) = (repo.resolve(&c1).unwrap(), repo.resolve(&c2).unwrap());
     let store_dir = tempfile::tempdir().unwrap();
     let mut store = open_store(store_dir.path());
-    let diff = semantic_diff(&repo, &mut store, &c1, &c2, &Options::default()).unwrap();
+    let diff = semantic_diff(&repo, &mut store, grammars(), &c1, &c2, &Options::default()).unwrap();
     let (at_a, at_b) = match renamed {
         Renamed::Both => (Some(&diff.renames), Some(&diff.renames)),
         Renamed::FirstOnly => (Some(&diff.renames), None),
@@ -206,6 +208,7 @@ fn deps(
         repo,
         &mut store,
         dir,
+        grammars(),
         commit,
         python(),
         &Options::default(),

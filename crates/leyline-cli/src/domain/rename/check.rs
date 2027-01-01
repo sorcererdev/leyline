@@ -867,12 +867,12 @@ fn parsed_both<'a>(
     for path in paths {
         let file = file_of[path];
         let head = parse_file(
-            tree.language,
+            tree.ready,
             tree.parsed[file].source(),
             Budget::seconds(r.seconds),
         )
         .map_err(|_| over_budget(path, r.seconds))?;
-        let edited = parse_file(tree.language, &r.edited[*path], Budget::seconds(r.seconds))
+        let edited = parse_file(tree.ready, &r.edited[*path], Budget::seconds(r.seconds))
             .map_err(|_| over_budget(path, r.seconds))?;
         heads.push(head);
         editeds.push(edited);

@@ -13,8 +13,9 @@ use sorcerer_leyline_lang::budget::{Budget, OverBudget};
 use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
 use sorcerer_leyline_lang::domain::registry::{Language, for_path};
 use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
-use crate::domain::config::DepsConfig;
+use crate::domain::config::{DepsConfig, check_queries};
 use crate::domain::entry::Entry;
 use crate::domain::graph::{TreeFile, graph};
 use crate::domain::meaning::meanings;
@@ -37,10 +38,12 @@ pub(super) enum Meanings<'r> {
 /// commit's, by what the entry's positions say, with the entry's files not covered that
 /// are among them. A file that cannot be parsed within the file budget makes the half
 /// unavailable, naming it; a walk of the graph or of `meaning` over the budget, which
-/// says no file, makes it unavailable without a name.
+/// says no file, makes it unavailable without a name. The language's grammar is asked
+/// of `grammars` only when there is a file to parse; one that cannot be had is an `Err`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn derive<R: Repository>(
+pub(super) fn derive<R: Repository, G: Grammars + ?Sized>(
     repo: &R,
+    grammars: &G,
     commit: &CommitId,
     language: &'static Language,
     config: &DepsConfig,
@@ -52,7 +55,7 @@ pub(super) fn derive<R: Repository>(
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
     let files = read_files(repo, commit, language, options)?.read;
     let sources = sources(repo, &files, edits)?;
-    let parsed = match parsed(language, options, &files, &sources) {
+    let parsed = match parsed(grammars, language, options, &files, &sources)? {
         Ok(parsed) => parsed,
         Err(unavailable) => return Ok(Err(unavailable)),
     };
@@ -143,21 +146,32 @@ pub(super) fn sources<R: Repository>(
         .collect()
 }
 
-/// `files` parsed from their `sources` within the file budget, in their order. A file
-/// over the budget makes the half unavailable, naming it: the first in the order of
-/// `files`, whatever the thread count.
-pub(super) fn parsed<'s>(
+/// `files` of `language` parsed from their `sources` within the file budget, in their
+/// order. A file over the budget makes the half unavailable, naming it: the first in the
+/// order of `files`, whatever the thread count.
+///
+/// The language's grammar is asked of `grammars` once, before the parsing starts, and
+/// only when there is a file to parse; its `deps.toml` queries are checked against it
+/// then ([`check_queries`]). A grammar that cannot be had is an `Err`, and nothing is
+/// parsed.
+pub(super) fn parsed<'s, G: Grammars + ?Sized>(
+    grammars: &G,
     language: &'static Language,
     options: &Options,
     files: &[(String, BlobId)],
     sources: &'s [Vec<u8>],
-) -> Result<Vec<ParsedFile<'s>>, Unavailable> {
+) -> Result<Result<Vec<ParsedFile<'s>>, Unavailable>, Error> {
+    if files.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    let ready = grammars.ready(language)?;
+    check_queries(ready);
     let seconds = options.file_budget_seconds;
-    files
+    Ok(files
         .par_iter()
         .zip(sources)
         .map(|((path, _), source)| {
-            parse_file(language, source, Budget::seconds(seconds)).map_err(|OverBudget| {
+            parse_file(ready, source, Budget::seconds(seconds)).map_err(|OverBudget| {
                 Unavailable::OverFileBudget {
                     path: Some(path.clone()),
                     seconds,
@@ -166,7 +180,7 @@ pub(super) fn parsed<'s>(
         })
         .collect::<Vec<_>>()
         .into_iter()
-        .collect()
+        .collect())
 }
 
 /// The entry's files not covered that are among `files`, in the entry's order.

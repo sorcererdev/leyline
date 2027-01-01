@@ -9,6 +9,7 @@ use sorcerer_leyline_deps::domain::lists::{self, Lists, target, wanted_texts};
 use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use crate::domain::answer::Answer;
 use crate::domain::paths::within;
@@ -44,8 +45,8 @@ pub(crate) struct Request {
 /// module refused), the path made one from the root and refused when no file read is
 /// under it, then the lists of the table and, at the folder, the edited definitions the
 /// answer cannot speak for.
-pub(crate) fn users<R, N, D, W, I, S, F, P>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn users<R, N, D, W, I, S, F, P, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     store: &mut S,
     folder: &F,
@@ -61,6 +62,7 @@ where
     S: StoreFile,
     F: WorkingFolder,
     P: TypedPaths,
+    G: Grammars,
 {
     let from = answered_from(view, asking, store, folder, &request.asked)?;
     let target = find_target(view, store, &from, &request.target)?;
@@ -146,8 +148,8 @@ fn refuse_a_path_that_reads_nothing(
 
 /// What `users` of one target reads: the repository, the table, the view and the path it
 /// looks under.
-struct UsersOf<'a, R, N> {
-    repo_view: &'a RepoView<'a, R, N>,
+struct UsersOf<'a, R, N, G> {
+    repo_view: &'a RepoView<'a, R, N, G>,
     places: &'a Places,
     target: &'a Target,
     view: &'a View,
@@ -155,7 +157,7 @@ struct UsersOf<'a, R, N> {
     under: Option<&'a str>,
 }
 
-impl<R: Repository, N> UsersOf<'_, R, N> {
+impl<R: Repository, N, G: Grammars> UsersOf<'_, R, N, G> {
     /// Whether `file` is under the path, as it is named in the working folder.
     fn inside_here(&self, file: &str) -> bool {
         self.under.is_none_or(|u| within(file, u))

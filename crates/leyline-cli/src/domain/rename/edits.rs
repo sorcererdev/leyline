@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use sorcerer_leyline_deps::domain::config::DepsConfig;
+use sorcerer_leyline_deps::domain::config::{DepsConfig, check_queries};
 use sorcerer_leyline_deps::domain::exports::top_level_binding;
 use sorcerer_leyline_deps::domain::graph::{DefId, Use};
 use sorcerer_leyline_deps::domain::lists::without_ordinals;
@@ -17,6 +17,7 @@ use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::extract::Definition;
 use sorcerer_leyline_lang::domain::members::{container, own_name};
 use sorcerer_leyline_lang::domain::parsed::{ImportStatement, Imported, ParsedFile};
+use sorcerer_leyline_lang::domain::ready::Ready;
 use sorcerer_leyline_lang::domain::registry::Language;
 
 use crate::domain::rename::family::{self, Base};
@@ -120,6 +121,8 @@ pub(crate) enum Refusal {
 /// HEAD's files of one language, as the edits read them.
 pub(crate) struct Tree<'a> {
     pub(crate) language: &'static Language,
+    /// The language ready, which parses its files again in the checks and the lists.
+    pub(crate) ready: &'static Ready,
     pub(crate) config: &'a DepsConfig,
     /// The language's dependency half at HEAD: the files the engine reads, by path, and
     /// the graph.
@@ -142,16 +145,19 @@ pub(crate) struct Tree<'a> {
 }
 
 impl<'a> Tree<'a> {
-    /// The tree, with each file's import statements, export-list entries, identifier
-    /// leaves and bases of classes found. The path of a file that takes longer than its
-    /// budget to search fails it.
+    /// The tree of `ready`'s language, with each file's import statements, export-list
+    /// entries, identifier leaves and bases of classes found. The queries of the
+    /// language's `deps.toml` are checked against its grammar first, before any is run
+    /// here or on the edited text. The path of a file that takes longer than its budget
+    /// to search fails it.
     pub(crate) fn new(
-        language: &'static Language,
+        ready: &'static Ready,
         config: &'a DepsConfig,
         deps: &'a TreeDeps,
         parsed: &'a [ParsedFile<'a>],
         positions: &'a Positions,
     ) -> Result<Tree<'a>, String> {
+        check_queries(ready);
         let rules = config.rules();
         let shape = rules.import_shape();
         let mut imports = Vec::with_capacity(parsed.len());
@@ -171,7 +177,8 @@ impl<'a> Tree<'a> {
             });
         }
         Ok(Tree {
-            language,
+            language: ready.language(),
+            ready,
             config,
             deps,
             parsed,

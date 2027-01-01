@@ -15,7 +15,7 @@ pub use adapters::tree::{deps_at, edited_tree, places_at, positions_at};
 pub use domain::back::{Back, reached_back, walk_back};
 pub use domain::config::{
     Affixes, DepsConfig, FailurePattern, Helper, RenameKinds, Sample, SetupConfig, WriteFile,
-    config_of, setup_of,
+    check_queries, config_of, setup_of,
 };
 pub use domain::exports::top_level_binding;
 pub use domain::graph::{

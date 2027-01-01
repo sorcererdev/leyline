@@ -11,6 +11,7 @@ use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::syntactic::{defs_at, index_tree, language_files};
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::registry::for_path;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::lists::Listing;
@@ -70,8 +71,8 @@ pub(crate) struct AnsweredFrom {
 /// the working folder: HEAD's tables, then the folder read (the store opened, the history
 /// said), its edits widened, its inputs compared, and HEAD's tables made the folder's (a
 /// definition the folder removed written nowhere, the files not read the folder's).
-pub(crate) fn answered_from<R, N, D, W, I, S, F>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn answered_from<R, N, D, W, I, S, F, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     store: &mut S,
     folder: &F,
@@ -85,6 +86,7 @@ where
     I: Indexers,
     S: StoreFile,
     F: WorkingFolder,
+    G: Grammars,
 {
     match &asked.at {
         At::Commit(commit) => {
@@ -108,8 +110,8 @@ where
 /// languages are read from the store, opened then ([`Error::NoIndexer`] for the one it
 /// names); at the working folder, among the folder's definitions, with HEAD's it
 /// continues.
-pub(crate) fn find_target<R: Repository, N, S: StoreFile>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn find_target<R: Repository, N, S: StoreFile, G: Grammars>(
+    view: &RepoView<'_, R, N, G>,
     store: &mut S,
     from: &AnsweredFrom,
     target: &str,
@@ -127,8 +129,8 @@ pub(crate) fn find_target<R: Repository, N, S: StoreFile>(
 /// The table of each language with an indexer and a file at `commit`, the indexer run
 /// when nothing is stored. The first that cannot be had fails the command, naming
 /// `revision`.
-pub(crate) fn tables<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn tables<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     commit: &CommitId,
     revision: &str,
@@ -140,6 +142,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let args = DepsArgs {
         run: true,
@@ -174,8 +177,8 @@ where
 
 /// HEAD's tables and the working folder whose id is `id`, read on HEAD (see
 /// [`answered_from`]).
-fn at_folder<R, N, D, W, I, S, F>(
-    view: &RepoView<'_, R, N>,
+fn at_folder<R, N, D, W, I, S, F, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     store: &mut S,
     folder: &F,
@@ -190,6 +193,7 @@ where
     I: Indexers,
     S: StoreFile,
     F: WorkingFolder,
+    G: Grammars,
 {
     let base = view
         .repo
@@ -224,8 +228,8 @@ where
 /// The failure of a `target` that no table holds, when a language with no indexer has a
 /// file: that of a definition of such a language that `show` would find, else `show`'s;
 /// or why the definitions could not be read.
-fn without_indexer<R: Repository, N, S: StoreFile>(
-    view: &RepoView<'_, R, N>,
+fn without_indexer<R: Repository, N, S: StoreFile, G: Grammars>(
+    view: &RepoView<'_, R, N, G>,
     store: &mut S,
     commit: &CommitId,
     target: &str,
@@ -244,12 +248,12 @@ fn without_indexer<R: Repository, N, S: StoreFile>(
 
 /// Every definition at `commit`, from the store, opened (and made) here, once the tree is
 /// indexed into it.
-fn defs_from_the_store<R: Repository, N, S: StoreFile>(
-    view: &RepoView<'_, R, N>,
+fn defs_from_the_store<R: Repository, N, S: StoreFile, G: Grammars>(
+    view: &RepoView<'_, R, N, G>,
     store: &mut S,
     commit: &CommitId,
 ) -> Result<Vec<DefAt>, Error> {
     let store = store.open()?;
-    index_tree(view.repo, store, commit, view.options)?;
+    index_tree(view.repo, store, view.grammars, commit, view.options)?;
     Ok(defs_at(view.repo, &*store, commit, view.options)?)
 }

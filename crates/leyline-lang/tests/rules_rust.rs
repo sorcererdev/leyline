@@ -2,10 +2,11 @@
 //! real changes do not. Each row is a definition name and source, then another name and
 //! source.
 
-use sorcerer_leyline_lang::{Hash, Idents, Language, analyze, normalized_text};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Hash, Idents, Ready, analyze, normalized_text};
 
-fn rs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("rust").unwrap()
+fn rs() -> &'static Ready {
+    testing::ready("rust")
 }
 
 /// The `shape` of definition `name` in `src`, and its normalised text.

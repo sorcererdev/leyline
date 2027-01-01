@@ -7,9 +7,11 @@ pub mod corpora;
 
 mod city_history;
 mod diff_json;
+mod grammar_lines;
 mod guessed_class;
 mod history;
 mod isolation;
+mod program;
 mod run;
 mod rust_history;
 mod stand_ins;
@@ -22,11 +24,15 @@ pub use city_history::*;
 #[allow(unused_imports)]
 pub use diff_json::*;
 #[allow(unused_imports)]
+pub use grammar_lines::*;
+#[allow(unused_imports)]
 pub use guessed_class::*;
 #[allow(unused_imports)]
 pub use history::*;
 #[allow(unused_imports)]
 pub use isolation::*;
+#[allow(unused_imports)]
+pub use program::*;
 #[allow(unused_imports)]
 pub use run::*;
 #[allow(unused_imports)]

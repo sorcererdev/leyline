@@ -1,6 +1,7 @@
 //! Indexing history into the store: the parameters lineages are computed under, the walk
 //! of the commits, and the one step that processes the working folder.
 
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -43,12 +44,14 @@ fn lineage_params(options: &Options) -> [u8; 32] {
 /// Commits are processed one at a time in walk order, each written in one transaction,
 /// so a run that fails or is interrupted keeps the commits it finished and the next run
 /// resumes after them. A file that takes longer than the budget to analyse fails the
-/// run with `Error::OverBudget`, and the commit it is in is not written. With the working
+/// run with `Error::OverBudget`, and the commit it is in is not written; so does a grammar
+/// that cannot be had for a file to be parsed, with `Error::NoGrammar`. With the working
 /// folder among `tips`, a store not told to keep its record unwritten is refused with
 /// `Error::FolderNotKept` before anything is done.
-pub fn index_history<R: Repository, S: Store + LineageStore>(
+pub fn index_history<R: Repository, S: Store + LineageStore, G: Grammars + ?Sized>(
     repo: &R,
     store: &mut S,
+    grammars: &G,
     tips: &[CommitId],
     options: &Options,
 ) -> Result<HistorySummary, Error> {
@@ -97,7 +100,7 @@ pub fn index_history<R: Repository, S: Store + LineageStore>(
             }
             continue;
         }
-        let done = commit::process(repo, &*store, &mut graph, info, options)?;
+        let done = commit::process(repo, &*store, grammars, &mut graph, info, options)?;
         count_parses(done.parses);
         if !done.cache.is_empty() {
             store.put_blob_defs(&done.cache)?;
@@ -117,9 +120,10 @@ pub fn index_history<R: Repository, S: Store + LineageStore>(
 /// of `options`; then it reads the store and writes nothing but definitions cached by content. It
 /// never clears a lineage, changes the recorded parameters, walks history or puts a commit into the
 /// file. Says whether the folder's record is now held.
-pub fn index_folder_step<R: Repository, S: Store + LineageStore>(
+pub fn index_folder_step<R: Repository, S: Store + LineageStore, G: Grammars + ?Sized>(
     repo: &R,
     store: &mut S,
+    grammars: &G,
     options: &Options,
 ) -> Result<bool, Error> {
     let Some(folder) = repo.folder() else {
@@ -138,7 +142,7 @@ pub fn index_folder_step<R: Repository, S: Store + LineageStore>(
     }
     let info = CommitInfo::of_folder(folder);
     let mut graph = lookup::Graph::default();
-    let done = commit::process(repo, &*store, &mut graph, &info, options)?;
+    let done = commit::process(repo, &*store, grammars, &mut graph, &info, options)?;
     count_parses(done.parses);
     if !done.cache.is_empty() {
         store.put_blob_defs(&done.cache)?;

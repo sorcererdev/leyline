@@ -2,8 +2,10 @@ language.toml, tags.scm
   Leyline's own. The grammar ships no tags query.
 
 Grammar: tree-sitter-toml-ng 0.7.0 (https://github.com/tree-sitter-grammars/tree-sitter-toml),
+  revision 64b56832c2cffe41758f28e05c756a3a98d16f41,
   licence MIT. No file of it is copied into this directory.
-Crate used: tree-sitter-toml-ng 0.7.0 with tree-sitter 0.27 (loads without pinning).
+Loaded from: sorcerer-core 0.17.1, at run time, at the core's pin for this language,
+  which is the revision above. No grammar is compiled into Leyline.
 
 A TOML file's definitions are its parts (no likeness.toml or tests.toml: a TOML file
 is data, with no literals to compare and no test code):

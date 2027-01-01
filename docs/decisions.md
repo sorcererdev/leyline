@@ -727,6 +727,91 @@ the engine's code did not change.
   differences from the design and the plan, listed in the outcome.
 - The result: `docs/plans/2026-12-28-monorepo-rules-part3-layers-stage-b-outcome.md`.
 
+## The record of versions, decided 30 December 2026
+
+- **Every version of every definition is kept for good, with its text,** beside the
+  store, which stays a cache. Versions come from saves, from agents' changes, from the
+  disk and from commits.
+- **The files stay the code that runs.** The record never writes a file.
+- **Local only for now, with a remote store kept possible:** no id holds a machine, a
+  place on a disk or a number counted in one place.
+- **No tables for other concepts.** Notes, reviews and the like are designed when their
+  turn comes.
+- **The record lives in the user's own folder,** one for each project, not inside `.git`:
+  deleting or cloning a project anew does not lose what was never committed. A
+  project is known again by a mark in its `.git`, or by its first commit and remote address
+  together; where that is not enough the person is asked. Only a person deletes a record.
+  The question and the deletion are not built yet.
+- **When in doubt, a new record.** Two can be joined later, and never parted. So an address is
+  that of `origin` alone, and a folder inside a repository is not the repository's.
+- **No remote address is stored,** as it can hold a password: only the BLAKE3 of what is
+  compared. The records' files are for the user alone to read.
+- **An author is named only for what they surely wrote.** What the record finds, and what a
+  change does not say, is nobody's. Each change has an id that its
+  maker draws once: handed in again it makes nothing, and no other change is ever dropped.
+- **A file that git ignores is never handed in.**
+- This takes up two of the directions of 20 December, "a permanent handle for a
+  definition" and "history finer than commits" (listed below).
+- **For the owner to confirm before real data is written:** what is in each id. A
+  step's id is of its text, its parents and its place. Who, when and by what cause are
+  notes beside it, all kept: so a rebase makes no new definitions, and two people who
+  write the same from the same step made one step with two notes.
+- The design: `docs/design/2026-12-30-the-record-of-versions.md`.
+
+## Languages from the core, decided 31 December 2026
+
+The owner decided two things:
+
+- **A grammar not on the machine is fetched at its first use,** as the monorepo's other
+  tools do. Leyline's rule that only `setup` uses the network gains this one exception.
+- **The tests' grammars are built from the pinned sources by a script,**
+  `scripts/test-grammars.sh`, the monorepo's way, not downloaded prebuilt.
+
+The rest are the design's calls, approved with the design:
+
+- **No grammar is compiled into Leyline.** Each is a shared library, loaded at run time
+  through the monorepo's core crate, `sorcerer-core`, at exactly 0.17.1. Only the
+  grammar comes from the core: Leyline's rule files stay in `languages/`, so no hash
+  moved and no store needs rebuilding.
+- **How a first use fetches.** The core downloads the library from the monorepo's
+  release for its version and checks its SHA-256, from the same release; when that
+  fails, it fetches the pinned source with `git` and compiles it with the first of `cc`,
+  `gcc` and `clang`. A line on stderr says so first.
+- **No test touches the network.** CI runs the script on each system, and one step on
+  each system does the real fetch, with an empty cache.
+- **A grammar library in the user's cache, or in the folder `LEYLINE_GRAMMARS` names, is
+  trusted by its name.** The name holds the revision, the grammar format's number, the
+  system and the processor. A library is code that runs inside Leyline; one that was
+  downloaded is trusted as far as GitHub's https and the release are.
+- **A grammar that cannot be had stops the command,** with exit 1 and the core's reason.
+  A command never goes on without a file's definitions: a store filled that way would be
+  wrong and nothing would say so.
+- **`LEYLINE_GRAMMARS` names a folder** that grammars are loaded from and never fetched
+  into: for the tests, and for a machine with no network.
+- **A repository's own language folder is never read,** so a repository cannot choose
+  the grammar, which is code that runs.
+- The design: `docs/design/2026-12-31-monorepo-rules-part4-languages.md`.
+
+Two calls made in the build, after the final review, not the owner's decisions:
+
+- **A relative `LEYLINE_GRAMMARS` is refused.** Found: it was read from the directory
+  leyline runs in, normally the repository being read, and a library's file name can be
+  computed by anyone, so a repository could carry one there and have it loaded, a
+  failure the design names. Leyline now fails every ask for a grammar with a reason
+  that says the variable must be an absolute path; `doctor` says each grammar is not
+  known. A relative value of the variables the user's cache is found by is ignored, as
+  if unset.
+- **The core is never let start `git` under git's own variables.** Found: with
+  `GIT_DIR` and `GIT_INDEX_FILE` set, as git sets them for a hook in a linked worktree,
+  the core's build from source (`git init`, `fetch`, `checkout` in a folder of its
+  cache) acted on the user's repository instead: its worktree left at the grammar's
+  commit, the repository made shallow, its index rewritten. When any of git's
+  repository variables is set, Leyline hands the core the pin with no address, so only
+  the download is tried, and a grammar that then cannot be had says which variable
+  kept the build from being tried and what helps. The fault is the core's (its `git`
+  should drop those variables, as Leyline's own test kit does) and has not yet been
+  reported to it.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational

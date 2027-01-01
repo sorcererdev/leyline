@@ -2,7 +2,6 @@
 
 mod common;
 
-use assert_cmd::Command;
 use common::{guessed_class, lineage_id, run, run_in};
 use serde_json::Value;
 use sorcerer_leyline_testkit::TestRepo;
@@ -495,8 +494,7 @@ fn lineage_f_in(
     clone: &std::path::Path,
     store: &std::path::Path,
 ) -> (String, String) {
-    let out = Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(clone)
@@ -540,8 +538,7 @@ fn assert_index_reports_shallow(
     clone: &std::path::Path,
     store: &std::path::Path,
 ) {
-    let idx = Command::cargo_bin("leyline")
-        .unwrap()
+    let idx = crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(clone)

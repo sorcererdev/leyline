@@ -19,7 +19,7 @@ use sorcerer_leyline_testkit::{Snapshot, TestRepo};
 /// `leyline -C <repo> --store <store> <args>` with `threads` worker threads; stdout.
 fn leyline(repo: &Path, store: &Path, args: &[&str], threads: u32) -> String {
     let home = common::empty_home();
-    let out = Command::new(env!("CARGO_BIN_EXE_leyline"))
+    let out = crate::common::leyline_program()
         .arg("-C")
         .arg(repo)
         .arg("--store")

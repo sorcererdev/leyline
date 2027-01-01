@@ -8,6 +8,7 @@ use sorcerer_leyline_history::{
     file_lineages, history_parses_on_this_thread, index_history, index_tree, lineages_at,
     tree_listings_on_this_thread,
 };
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_lang::{FileDefs, Hash};
 use sorcerer_leyline_store::{
     CommitRecord, Event, EventKind, FileState, Holder, LineageId, LineageStore, Oid, SqliteStore,
@@ -60,7 +61,8 @@ impl H {
 
     fn index_with(&mut self, tips: &[&str], options: &Options) -> HistorySummary {
         let tips: Vec<CommitId> = tips.iter().map(|t| self.id(t)).collect();
-        let summary = index_history(&self.repo, &mut self.store, &tips, options).unwrap();
+        let summary =
+            index_history(&self.repo, &mut self.store, grammars(), &tips, options).unwrap();
         assert_invariants(&self.repo, &self.store, &tips, options);
         summary
     }
@@ -315,15 +317,15 @@ fn a_rename_keeps_the_lineage_id() {
 /// Pass 3's score for definition `o` of `old` and `n` of `new`, two Python sources,
 /// when their skeletons differ.
 fn similarity_of(path: (&str, &str), old: &str, o: &str, new: &str, n: &str) -> f64 {
-    use sorcerer_leyline_lang::{Budget, for_path, parse_file};
+    use sorcerer_leyline_lang::{Budget, Grammars, for_path, parse_file};
     let a = parse_file(
-        for_path(path.0).unwrap(),
+        grammars().ready(for_path(path.0).unwrap()).unwrap(),
         old.as_bytes(),
         Budget::unlimited(),
     )
     .unwrap();
     let b = parse_file(
-        for_path(path.1).unwrap(),
+        grammars().ready(for_path(path.1).unwrap()).unwrap(),
         new.as_bytes(),
         Budget::unlimited(),
     )
@@ -478,7 +480,7 @@ fn a_store_is_kept_under_the_same_language_data_and_extracted_again_under_other(
     let (a, b) = two_branches(&h.r);
     let first = h.index(&[&a, &b]);
     let tip = h.id(&a);
-    let tree = index_tree(&h.repo, &mut h.store, &tip, &Options::default()).unwrap();
+    let tree = index_tree(&h.repo, &mut h.store, grammars(), &tip, &Options::default()).unwrap();
     let events = all_events(&h.repo, &h.store, &tip);
     let path = h.dir.path().join("store.db");
 
@@ -487,7 +489,7 @@ fn a_store_is_kept_under_the_same_language_data_and_extracted_again_under_other(
     let parses = history_parses_on_this_thread();
     assert_eq!(h.index(&[&a, &b]), summary(5, 0, 0));
     assert_eq!(history_parses_on_this_thread(), parses);
-    let warm = index_tree(&h.repo, &mut h.store, &tip, &Options::default()).unwrap();
+    let warm = index_tree(&h.repo, &mut h.store, grammars(), &tip, &Options::default()).unwrap();
     assert_eq!((warm.parsed, warm.cached), (0, tree.files));
 
     // Other data files for the language of these files.
@@ -506,7 +508,7 @@ fn a_store_is_kept_under_the_same_language_data_and_extracted_again_under_other(
         lineages_at(&h.repo, &h.store, &tip, &Options::default()),
         Err(Error::NotIndexed(_) | Error::HistoryNotIndexed(_))
     ));
-    let cold = index_tree(&h.repo, &mut h.store, &tip, &Options::default()).unwrap();
+    let cold = index_tree(&h.repo, &mut h.store, grammars(), &tip, &Options::default()).unwrap();
     assert_eq!((cold.parsed, cold.cached), (tree.files, 0));
     let parses = history_parses_on_this_thread();
     assert_eq!(h.index(&[&a, &b]), first);
@@ -535,11 +537,19 @@ fn an_interrupted_index_resumes() {
     let tip = ids.last().unwrap().clone();
     let dir = tempfile::tempdir().unwrap();
     let mut halves = open_store(&dir, "halves.db");
-    let first = index_history(&repo, &mut halves, &ids[2..3], &Options::default()).unwrap();
+    let first = index_history(
+        &repo,
+        &mut halves,
+        grammars(),
+        &ids[2..3],
+        &Options::default(),
+    )
+    .unwrap();
     assert_eq!((first.commits, first.processed), (3, 3));
     let second = index_history(
         &repo,
         &mut halves,
+        grammars(),
         std::slice::from_ref(&tip),
         &Options::default(),
     )
@@ -552,6 +562,7 @@ fn an_interrupted_index_resumes() {
     let once = index_history(
         &repo,
         &mut whole,
+        grammars(),
         std::slice::from_ref(&tip),
         &Options::default(),
     )
@@ -1327,6 +1338,7 @@ fn a_shallow_history_sets_shallow() {
     let s = index_history(
         &repo,
         &mut store,
+        grammars(),
         std::slice::from_ref(&head),
         &Options::default(),
     )
@@ -1438,6 +1450,7 @@ fn index_the_clone(
     let s = index_history(
         &repo,
         store,
+        grammars(),
         std::slice::from_ref(&head),
         &Options::default(),
     )
@@ -1457,6 +1470,7 @@ fn answers_as_a_store_that_never_saw_the_shallow_clone(
     index_history(
         repo,
         &mut fresh,
+        grammars(),
         std::slice::from_ref(head),
         &Options::default(),
     )
@@ -1499,7 +1513,7 @@ fn a_file_over_budget_fails_naming_it_and_writes_nothing() {
         ..Options::default()
     };
     let tip = h.id(&c1);
-    let got = index_history(&h.repo, &mut h.store, &[tip], &options);
+    let got = index_history(&h.repo, &mut h.store, grammars(), &[tip], &options);
     assert!(
         matches!(&got, Err(Error::OverBudget { path, .. }) if path == "a.py"),
         "{got:?}"
@@ -2524,9 +2538,23 @@ fn copy_lookup_work(n: usize, tiny: bool) -> u64 {
         ..
     } = h;
     let tip = |rev: &str| vec![repo.resolve(rev).unwrap()];
-    index_history(&repo, &mut store, &tip(&c1), &Options::default()).unwrap();
+    index_history(
+        &repo,
+        &mut store,
+        grammars(),
+        &tip(&c1),
+        &Options::default(),
+    )
+    .unwrap();
     let before = copy_work_on_this_thread();
-    index_history(&repo, &mut store, &tip(&c2), &Options::default()).unwrap();
+    index_history(
+        &repo,
+        &mut store,
+        grammars(),
+        &tip(&c2),
+        &Options::default(),
+    )
+    .unwrap();
     let work = copy_work_on_this_thread() - before;
     // Every definition of b.py found its source in a.py: the first in candidate order.
     let c2 = repo.resolve(&c2).unwrap();
@@ -2668,6 +2696,7 @@ fn a_state_with_too_few_lineages_is_a_corrupt_store_at_a_merge() {
         index_history(
             &repo,
             &mut store,
+            grammars(),
             &tips(&[&main, &feat]),
             &Options::default(),
         )
@@ -2675,7 +2704,13 @@ fn a_state_with_too_few_lineages_is_a_corrupt_store_at_a_merge() {
         // The state `feat~1` recorded for a.py, where it edited `g`.
         let edited = repo.resolve(&format!("{feat}~1")).unwrap();
         store.at = Some((edited.0, "a.py".to_string()));
-        let result = index_history(&repo, &mut store, &tips(&[&m]), &Options::default());
+        let result = index_history(
+            &repo,
+            &mut store,
+            grammars(),
+            &tips(&[&m]),
+            &Options::default(),
+        );
         assert!(
             matches!(result, Err(Error::Store(StoreError::Corrupt(_)))),
             "whole {whole}: {:?}",

@@ -10,6 +10,7 @@ use sorcerer_leyline_history::error::Error as HistoryError;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::lookup::{events_at, lineages_at, names_at};
 use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::domain::lineage::{Event, EventKind, LineageId};
 use sorcerer_leyline_store::domain::oid::Oid;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
@@ -46,14 +47,15 @@ pub(crate) enum Wanted {
 /// the target names there (none or several fail, after the history is said), its events,
 /// the time of each event's commit and, for each copy, where its source lived; last, only
 /// when wanted, the names before and after each rename or move listed.
-pub(crate) fn lineage<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn lineage<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     request: &Request,
 ) -> Result<Lineage, Error>
 where
     R: Repository,
     S: Store + LineageStore,
     N: Notes,
+    G: Grammars,
 {
     let commit = &request.commit;
     let traced = traced(
@@ -95,8 +97,8 @@ pub(crate) struct Traced {
 /// Indexes the history reachable from `tips` and says so, then finds the definition
 /// `target` names at `commit` (none or several fail, after the history is said), its
 /// events and the time of each of their commits.
-pub(crate) fn traced<R, S, N>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn traced<R, S, N, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     tips: &[CommitId],
     commit: &CommitId,
     target: &str,
@@ -105,6 +107,7 @@ where
     R: Repository,
     S: Store + LineageStore,
     N: Notes,
+    G: Grammars,
 {
     let summary = index_revs(reading, tips)?;
     let (defs, lineages, at) = tracked(reading, commit, target)?;
@@ -123,8 +126,8 @@ where
 /// The definitions at `commit` with their lineages, and the index of the one `target`
 /// names, resolved as `show` resolves it: [`Error::NotOne`] for none or several. The
 /// history must be indexed.
-pub(crate) fn tracked<R, S, N>(
-    reading: &Reading<'_, R, S, N>,
+pub(crate) fn tracked<R, S, N, G>(
+    reading: &Reading<'_, R, S, N, G>,
     commit: &CommitId,
     target: &str,
 ) -> Result<(Vec<DefAt>, Vec<LineageId>, usize), Error>
@@ -159,8 +162,8 @@ fn times<S: LineageStore>(store: &S, events: &[Event]) -> Result<BTreeMap<Oid, i
 /// Where `source` lived when `e` copied it: its address after its last event before the
 /// commit of `e`, among that commit and its ancestors. The source existed in a parent, so
 /// it has such an event; `None` if it somehow has none.
-pub(crate) fn copy_source<R, S, N>(
-    reading: &Reading<'_, R, S, N>,
+pub(crate) fn copy_source<R, S, N, G>(
+    reading: &Reading<'_, R, S, N, G>,
     e: &Event,
     source: LineageId,
 ) -> Result<Option<String>, Error>
@@ -177,8 +180,8 @@ where
 }
 
 /// For each of `events` in order, where the definition it copied lived then.
-fn copy_sources<R, S, N>(
-    reading: &Reading<'_, R, S, N>,
+fn copy_sources<R, S, N, G>(
+    reading: &Reading<'_, R, S, N, G>,
     events: &[Event],
 ) -> Result<Vec<Option<String>>, Error>
 where
@@ -195,8 +198,8 @@ where
 }
 
 /// For each of `events` in order, the [`Names`] of a listed one; empty for one not listed.
-fn names_of_listed<R, S, N>(
-    reading: &Reading<'_, R, S, N>,
+fn names_of_listed<R, S, N, G>(
+    reading: &Reading<'_, R, S, N, G>,
     events: &[Event],
     listed: Listed,
 ) -> Result<Vec<Names>, Error>
@@ -218,7 +221,7 @@ where
 
 /// The [`Names`] of a `renamed` or `moved` event: after it, in the event's commit;
 /// before it, in that commit's first parent, which the event's `from` is about.
-fn names<R, S, N>(reading: &Reading<'_, R, S, N>, e: &Event) -> Result<Names, Error>
+fn names<R, S, N, G>(reading: &Reading<'_, R, S, N, G>, e: &Event) -> Result<Names, Error>
 where
     R: Repository,
     S: Store + LineageStore,
@@ -274,6 +277,7 @@ mod tests {
                 repo: &repo,
                 options: &bench.env.options,
                 notes: &heard,
+                grammars: sorcerer_leyline_lang::adapters::testing::grammars(),
             },
             store: &mut store,
         };

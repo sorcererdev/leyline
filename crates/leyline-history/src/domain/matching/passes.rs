@@ -525,7 +525,8 @@ fn same(a: &Renames, b: &Renames) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use sorcerer_leyline_lang::{Budget, Renames, for_path, parse_file};
+    use sorcerer_leyline_lang::adapters::testing::grammars;
+    use sorcerer_leyline_lang::{Budget, Grammars, Renames, for_path, parse_file};
 
     use crate::domain::matching::classes::tests::Rng;
     use crate::domain::matching::renames::for_definition;
@@ -538,8 +539,12 @@ mod tests {
                 .iter()
                 .map(|(path, source)| SideFile {
                     path: path.clone(),
-                    parsed: parse_file(for_path(path).unwrap(), source, Budget::unlimited())
-                        .unwrap(),
+                    parsed: parse_file(
+                        grammars().ready(for_path(path).unwrap()).unwrap(),
+                        source,
+                        Budget::unlimited(),
+                    )
+                    .unwrap(),
                     lineages: Vec::new(),
                 })
                 .collect(),

@@ -12,7 +12,9 @@ use rayon::prelude::*;
 use sorcerer_leyline_lang::budget::{Budget, OverBudget};
 use sorcerer_leyline_lang::domain::extract::{Definition, FileDefs, analyze_within};
 use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::ready::Ready;
 use sorcerer_leyline_lang::domain::registry::{Language, for_path};
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::domain::lineage::{
     CommitRecord, Event, EventKind, FileState, LineageId,
 };
@@ -28,6 +30,7 @@ use crate::domain::options::Options;
 use crate::error::{Error, MatchError};
 use crate::ports::repository::{Reader, Repository};
 use crate::usecases::lookup::{Graph, check_state, state_at};
+use crate::usecases::ready::ready_each;
 use crate::usecases::syntactic::language_files;
 
 /// A blob's definitions, as the cache takes them.
@@ -95,17 +98,18 @@ impl Events {
     }
 }
 
-pub(crate) fn process<R: Repository, S: Store + LineageStore>(
+pub(crate) fn process<R: Repository, S: Store + LineageStore, G: Grammars + ?Sized>(
     repo: &R,
     store: &S,
+    grammars: &G,
     graph: &mut Graph,
     info: &CommitInfo,
     options: &Options,
 ) -> Result<Processed, Error> {
     if info.parents.is_empty() || info.missing_parents {
-        root(repo, store, info, options)
+        root(repo, store, grammars, info, options)
     } else {
-        descendant(repo, store, graph, info, options)
+        descendant(repo, store, grammars, graph, info, options)
     }
 }
 
@@ -128,14 +132,16 @@ fn over_budget(path: &str, seconds: f64) -> Error {
 }
 
 /// Every language file of the commit is a state; every definition is created.
-fn root<R: Repository, S: Store>(
+fn root<R: Repository, S: Store, G: Grammars + ?Sized>(
     repo: &R,
     store: &S,
+    grammars: &G,
     info: &CommitInfo,
     options: &Options,
 ) -> Result<Processed, Error> {
     let files = language_files(repo, &info.id, options)?.files;
-    let (all_defs, cache) = cached_or_parsed(repo, store, &files, options.file_budget_seconds)?;
+    let seconds = options.file_budget_seconds;
+    let (all_defs, cache) = cached_or_parsed(repo, store, grammars, &files, seconds)?;
     let commit = &info.id.0;
     let mut events = Events::new(commit);
     let mut states = Vec::with_capacity(files.len());
@@ -162,10 +168,12 @@ fn root<R: Repository, S: Store>(
 
 /// Each file's definitions, index for index, from the cache or parsed (in parallel,
 /// each blob once); and the parsed ones, for the cache. The first file over budget in
-/// path order fails the call.
-fn cached_or_parsed<R: Repository, S: Store>(
+/// path order fails the call. A grammar is asked only for the blobs the cache lacks,
+/// before any is parsed; the first that cannot be had fails the call.
+fn cached_or_parsed<R: Repository, S: Store, G: Grammars + ?Sized>(
     repo: &R,
     store: &S,
+    grammars: &G,
     files: &[(TreeFile, &'static Language)],
     seconds: f64,
 ) -> Result<(Vec<FileDefs>, Vec<CacheEntry>), Error> {
@@ -179,14 +187,16 @@ fn cached_or_parsed<R: Repository, S: Store>(
         }
         found.push(defs);
     }
+    let readies = ready_each(grammars, todo.iter().map(|&i| files[i].1))?;
     let parsed: Vec<Result<FileDefs, Error>> = todo
         .par_iter()
+        .zip(readies)
         .map_init(
             || repo.reader(),
-            |reader, &i| {
-                let (file, lang) = &files[i];
+            |reader, (&i, ready)| {
+                let (file, _) = &files[i];
                 let source = reader.read_blob(&file.blob)?;
-                analyze_within(lang, &source, Budget::seconds(seconds))
+                analyze_within(ready, &source, Budget::seconds(seconds))
                     .map_err(|OverBudget| over_budget(&file.path, seconds))
             },
         )
@@ -297,15 +307,16 @@ fn sides<'s, S: LineageStore>(
     graph: &mut Graph,
     first: &CommitId,
     changed: &Changed,
-    sources: &'s [Vec<u8>],
+    (readies, sources): (&[&'static Ready], &'s [Vec<u8>]),
     seconds: f64,
 ) -> Result<(Side<'s>, Side<'s>), Error> {
     let files: Vec<&Present> = changed.old.iter().chain(&changed.new).collect();
     let parsed: Vec<Result<ParsedFile, Error>> = files
         .par_iter()
+        .zip(readies)
         .zip(sources)
-        .map(|(p, source)| {
-            parse_file(p.lang, source, Budget::seconds(seconds))
+        .map(|((p, ready), source)| {
+            parse_file(ready, source, Budget::seconds(seconds))
                 .map_err(|OverBudget| over_budget(&p.path, seconds))
         })
         .collect();
@@ -804,9 +815,10 @@ fn merge_reorders<R: Repository, S: Store + LineageStore>(
 
 /// A commit with parents: matched against the first; at a merge, the rules of
 /// [`merge`] apply on top.
-fn descendant<R: Repository, S: Store + LineageStore>(
+fn descendant<R: Repository, S: Store + LineageStore, G: Grammars + ?Sized>(
     repo: &R,
     store: &S,
+    grammars: &G,
     graph: &mut Graph,
     info: &CommitInfo,
     options: &Options,
@@ -829,7 +841,12 @@ fn descendant<R: Repository, S: Store + LineageStore>(
     for p in changed.old.iter().chain(&changed.new) {
         sources.push(repo.read_blob(&p.blob)?);
     }
-    let (old, new) = sides(store, graph, first, &changed, &sources, seconds)?;
+    // Every file of both sides is parsed: each one's language is made ready first.
+    let readies = ready_each(
+        grammars,
+        changed.old.iter().chain(&changed.new).map(|p| p.lang),
+    )?;
+    let (old, new) = sides(store, graph, first, &changed, (&readies, &sources), seconds)?;
     let parses = sources.len() as u64;
     let matching = match_commit(&old, &new).map_err(|e| match e {
         MatchError::OverBudget { path } => over_budget(&path, seconds),

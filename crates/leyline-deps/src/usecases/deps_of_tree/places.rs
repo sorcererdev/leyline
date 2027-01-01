@@ -7,6 +7,7 @@ use sorcerer_leyline_history::domain::options::Options;
 use sorcerer_leyline_history::error::Error;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_lang::domain::registry::Language;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::deps_store::DepsStore;
 
 use super::deps::Ask;
@@ -20,12 +21,13 @@ use crate::domain::unavailable::Unavailable;
 use crate::ports::workplace::Workplace;
 
 /// The table of names of `commit` for `language`, as [`crate::places_at`] says, the
-/// indexer run in `workplace`.
+/// indexer run in `workplace` and the files parsed with `grammars`.
 #[allow(clippy::too_many_arguments)]
-pub fn places_at<R: Repository, D: DepsStore, W: Workplace>(
+pub fn places_at<R: Repository, D: DepsStore, W: Workplace, G: Grammars + ?Sized>(
     repo: &R,
     deps: &mut D,
     workplace: &W,
+    grammars: &G,
     commit: &CommitId,
     language: &'static Language,
     options: &Options,
@@ -55,7 +57,7 @@ pub fn places_at<R: Repository, D: DepsStore, W: Workplace>(
         Err(unavailable) => return Ok(Err(unavailable)),
     };
     let sources = sources(repo, &files, &BTreeMap::new())?;
-    let parsed = match parsed(language, options, &files, &sources) {
+    let parsed = match parsed(grammars, language, options, &files, &sources)? {
         Ok(parsed) => parsed,
         Err(unavailable) => return Ok(Err(unavailable)),
     };

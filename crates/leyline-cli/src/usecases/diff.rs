@@ -16,6 +16,7 @@ use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::diff::semantic_diff;
 use sorcerer_leyline_lang::domain::registry::Language;
 use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -61,8 +62,8 @@ pub(crate) enum Strict {
 
 /// Indexes the history reachable from both revisions and says so, reads the semantic
 /// diff from one to the other, then what is [`found`] about the dependency half.
-pub(crate) fn diff<R, S, N, D, W, I, F>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn diff<R, S, N, D, W, I, F, G>(
+    reading: &mut Reading<'_, R, S, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     folder: &F,
     request: &Request<'_>,
@@ -75,11 +76,19 @@ where
     W: Workplace,
     I: Indexers,
     F: WorkingFolder,
+    G: Grammars,
 {
     let (from, to) = (&request.from.commit, &request.to.commit);
     index_revs(reading, &[from.clone(), to.clone()])?;
     let view = &reading.view;
-    let d = semantic_diff(view.repo, &mut *reading.store, from, to, view.options)?;
+    let d = semantic_diff(
+        view.repo,
+        &mut *reading.store,
+        view.grammars,
+        from,
+        to,
+        view.options,
+    )?;
     let half = found(view, asking, &*reading.store, folder, request, &d)?;
     Ok(Diffed {
         from: from.clone(),
@@ -95,8 +104,8 @@ where
 /// HEAD's uses ([`diff_at_folder`], the folder read from `store` and `folder`), and
 /// `strict` says what HEAD's half that cannot be had does. To the folder from another
 /// revision, the half is not asked.
-pub(crate) fn found<R, N, D, W, I, S, F>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn found<R, N, D, W, I, S, F, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     store: &S,
     folder: &F,
@@ -111,6 +120,7 @@ where
     I: Indexers,
     S: Store,
     F: WorkingFolder,
+    G: Grammars,
 {
     let base = view.repo.folder().map(|f| f.base.clone());
     // From HEAD to the working folder, HEAD's uses are followed.
@@ -152,8 +162,8 @@ where
 }
 
 /// Each language with a file at either end, in name order: `from`'s read first.
-fn languages_of_either<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn languages_of_either<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     request: &Request<'_>,
 ) -> Result<Vec<&'static Language>, Error> {
     let mut languages = languages_at(view, &request.from.commit)?;
@@ -162,8 +172,8 @@ fn languages_of_either<R: Repository, N>(
 }
 
 /// The halves of both ends ([`ends`]) and what changed through a dependency.
-fn between_commits<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+fn between_commits<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     request: &Request<'_>,
     d: &SemanticDiff,
@@ -175,6 +185,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let ends = ends(view, asking, request, d, args)?;
     let through = through(&ends, d);
@@ -189,8 +200,8 @@ where
 /// command, naming its revision as written, and nothing more is asked. When both ends
 /// have a file of the language, they are then brought to leave out the same files
 /// ([`even`]).
-fn ends<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+fn ends<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     request: &Request<'_>,
     d: &SemanticDiff,
@@ -202,6 +213,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let (from, a) = (&request.from.commit, request.from.typed.as_str());
     let (to, b) = (&request.to.commit, request.to.typed.as_str());
@@ -279,8 +291,8 @@ fn uneven(covers: &TreeDeps, other: &TreeDeps) -> BTreeSet<String> {
 /// command fails, naming the files not covered at either end; when an ask fails for any
 /// reason but the engine's own (the dependency file, the dependency directory, which
 /// fail as they would for the first ask), likewise, with that ask's reason.
-fn even<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+fn even<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     language: &'static Language,
     args: &DepsArgs,
@@ -294,6 +306,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     if config_of(language).is_none() {
         let [(_, _, at_from), (_, _, at_to)] = ends;

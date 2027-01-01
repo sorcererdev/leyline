@@ -1,12 +1,13 @@
 //! One parse of a Rust file: which leaves are names (renamed, and numbered in the
 //! skeleton), and module names.
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{
-    Budget, Hash, Idents, Language, ParsedFile, Renames, analyze, module_names, parse_file,
+    Budget, Hash, Idents, ParsedFile, Ready, Renames, analyze, module_names, parse_file,
 };
 
-fn rs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("rust").unwrap()
+fn rs() -> &'static Ready {
+    testing::ready("rust")
 }
 
 fn parsed(src: &str) -> ParsedFile<'_> {
@@ -182,9 +183,12 @@ fn renames_do_not_touch_the_own_name_or_strings() {
 #[test]
 fn rust_module_names() {
     assert_eq!(
-        module_names(rs(), "src/shop/till.rs"),
+        module_names(rs().language(), "src/shop/till.rs"),
         ["src::shop::till", "shop::till", "till"]
     );
-    assert_eq!(module_names(rs(), "src/shop/mod.rs"), ["src::shop", "shop"]);
-    assert_eq!(module_names(rs(), "src/lib.rs"), ["src"]);
+    assert_eq!(
+        module_names(rs().language(), "src/shop/mod.rs"),
+        ["src::shop", "shop"]
+    );
+    assert_eq!(module_names(rs().language(), "src/lib.rs"), ["src"]);
 }

@@ -2,12 +2,13 @@
 //! source, then another name and source. The language is the registered one, so these
 //! rows fail if the registry does not load `languages/rust/likeness.toml`.
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{
-    Budget, Hash, Language, LikenessText, analyze, likeness_text, parse_file,
+    Budget, Hash, LikenessText, Ready, analyze, likeness_text, parse_file,
 };
 
-fn rs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("rust").unwrap()
+fn rs() -> &'static Ready {
+    testing::ready("rust")
 }
 
 /// The frame hash of definition `name` in `src`, and its frame text.

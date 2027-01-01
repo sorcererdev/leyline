@@ -153,7 +153,13 @@ mod tests {
         r.write("z.py", "def z(:\n    return (3\n");
         let repo = Repo::discover(r.path()).unwrap();
         let head = repo.resolve("HEAD").unwrap();
-        let folder = Folder::read(&repo, &head, &Options::default()).unwrap();
+        let folder = Folder::read(
+            &repo,
+            sorcerer_leyline_lang::adapters::testing::grammars(),
+            &head,
+            &Options::default(),
+        )
+        .unwrap();
         assert!(!folder.held.is_empty() && !folder.broken.is_empty());
         notes.folder_read(&folder);
         notes.tree_indexed(&IndexSummary::default());

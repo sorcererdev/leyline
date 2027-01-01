@@ -70,7 +70,7 @@ impl World {
     }
 
     fn command_in(&self, dir: &Path, store: &Path, env: &[(&str, OsString)]) -> Command {
-        let mut cmd = Command::cargo_bin("leyline").unwrap();
+        let mut cmd = crate::common::leyline_command();
         let home = home();
         cmd.env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
             .env("LEYLINE_HOME", self.dir.path().join("home"))
@@ -117,7 +117,14 @@ impl World {
     fn folder_has_a_row(&self) -> bool {
         let repo = Repo::discover(self.r.path()).unwrap();
         let head = repo.resolve("HEAD").unwrap();
-        let id = Folder::read(&repo, &head, &Options::default()).unwrap().id;
+        let id = Folder::read(
+            &repo,
+            sorcerer_leyline_lang::adapters::testing::grammars(),
+            &head,
+            &Options::default(),
+        )
+        .unwrap()
+        .id;
         let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
             .iter()
             .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
@@ -598,7 +605,14 @@ fn a_question_about_the_folder_writes_nothing_into_it() {
     use sorcerer_leyline_store::LineageStore;
     let repo = Repo::discover(w.r.path()).unwrap();
     let head = repo.resolve("HEAD").unwrap();
-    let id = Folder::read(&repo, &head, &Options::default()).unwrap().id;
+    let id = Folder::read(
+        &repo,
+        sorcerer_leyline_lang::adapters::testing::grammars(),
+        &head,
+        &Options::default(),
+    )
+    .unwrap()
+    .id;
     assert!(!store.has_commit(&id.0).unwrap());
 }
 

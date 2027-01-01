@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use sorcerer_leyline_lang::{Budget, for_path, parse_file};
+use sorcerer_leyline_lang::{Budget, Grammars, for_path, parse_file};
 use sorcerer_leyline_platform::files::{held_by_another_program, open_no_link, refused_link};
 use unicode_normalization::UnicodeNormalization;
 
@@ -22,8 +22,15 @@ enum Look {
 }
 
 impl Folder {
-    /// Reads the working folder of `repo` against `base`, which is its HEAD.
-    pub fn read(repo: &Repo, base: &CommitId, options: &Options) -> Result<Folder, Error> {
+    /// Reads the working folder of `repo` against `base`, which is its HEAD. A file that
+    /// differs from the base's is parsed, to tell whether it is whole; its language's
+    /// grammar is asked of `grammars` then, and one that cannot be had fails the read.
+    pub fn read<G: Grammars + ?Sized>(
+        repo: &Repo,
+        grammars: &G,
+        base: &CommitId,
+        options: &Options,
+    ) -> Result<Folder, Error> {
         let root = repo.work_dir().ok_or(Error::NoWorkingFolder)?;
         if repo.sparse_checkout() {
             return Err(Error::SparseCheckout);
@@ -102,8 +109,8 @@ impl Folder {
             if before.as_ref() == Some(&new) {
                 continue;
             }
-            let lang = for_path(&path).expect("candidates are language files");
-            let parsed = parse_file(lang, &bytes, Budget::seconds(seconds)).map_err(|_| {
+            let ready = grammars.ready(for_path(&path).expect("candidates are language files"))?;
+            let parsed = parse_file(ready, &bytes, Budget::seconds(seconds)).map_err(|_| {
                 Error::OverBudget {
                     path: path.clone(),
                     seconds,

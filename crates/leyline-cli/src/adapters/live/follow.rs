@@ -136,9 +136,12 @@ mod tests {
 
     use clap::Parser;
     use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
+    use sorcerer_leyline_lang::domain::registry::for_path;
     use sorcerer_leyline_testkit::TestRepo;
 
     use super::{Asked, Bell, Board, Source, follow, panic_text};
+    use crate::adapters::env::GrammarsInForce;
+    use crate::adapters::testing::RefusingGrammars;
     use crate::cli::args::Cli;
     use crate::cli::failure::words;
     use crate::error::Unfollowed;
@@ -155,6 +158,7 @@ mod tests {
         fn read(
             &mut self,
             _: &Repo,
+            _: &GrammarsInForce,
             _: &CommitId,
             _: &Options,
         ) -> Result<Folder, sorcerer_leyline_history::Error> {
@@ -228,10 +232,11 @@ mod tests {
         fn read(
             &mut self,
             repo: &Repo,
+            grammars: &GrammarsInForce,
             base: &CommitId,
             options: &Options,
         ) -> Result<Folder, sorcerer_leyline_history::Error> {
-            Folder::read(repo, base, options)
+            Folder::read(repo, grammars, base, options)
         }
 
         fn changed(
@@ -270,6 +275,7 @@ mod tests {
         fn read(
             &mut self,
             repo: &Repo,
+            grammars: &GrammarsInForce,
             base: &CommitId,
             options: &Options,
         ) -> Result<Folder, sorcerer_leyline_history::Error> {
@@ -279,7 +285,7 @@ mod tests {
                 let why = "cannot read tests/t.py: held by another program";
                 return Err(sorcerer_leyline_history::Error::HeldByAnother(why.into()));
             }
-            Folder::read(repo, base, options)
+            Folder::read(repo, grammars, base, options)
         }
 
         fn changed(
@@ -332,6 +338,78 @@ mod tests {
             "leyline: git: cannot read tests/t.py: held by another program"
         );
         assert!(board.answer().is_none());
+    }
+
+    /// A source whose first reading parses with grammars that can have none, and later
+    /// ones with the grammars it is given; it notes the board's message at each wait,
+    /// hears one change, and then can no longer follow the folder.
+    struct NoGrammarFirst<'a> {
+        board: &'a Board,
+        reads: usize,
+        said: Vec<serde_json::Value>,
+    }
+
+    impl Source for NoGrammarFirst<'_> {
+        fn read(
+            &mut self,
+            repo: &Repo,
+            grammars: &GrammarsInForce,
+            base: &CommitId,
+            options: &Options,
+        ) -> Result<Folder, sorcerer_leyline_history::Error> {
+            self.reads += 1;
+            if self.reads == 1 {
+                Folder::read(repo, &RefusingGrammars, base, options)
+            } else {
+                Folder::read(repo, grammars, base, options)
+            }
+        }
+
+        fn changed(
+            &mut self,
+            _: Duration,
+            _: Duration,
+            _: &AtomicBool,
+        ) -> Result<bool, Unfollowed> {
+            self.said
+                .push(serde_json::from_str(&self.board.message().1).unwrap());
+            if self.said.len() == 1 {
+                Ok(true)
+            } else {
+                Err(Unfollowed::WatchEnded)
+            }
+        }
+    }
+
+    /// A grammar that cannot be had fails the answer, said as any failure is, and the
+    /// loop waits for the next change before it reads again: one reading a change.
+    #[test]
+    fn a_grammar_that_cannot_be_had_is_said_and_the_next_change_answers() {
+        let r = TestRepo::new();
+        r.write("a.py", "def f():\n    return 1\n");
+        r.commit("one");
+        r.write("a.py", "def f():\n    return 2\n");
+        let store = tempfile::tempdir().unwrap();
+        let at = store.path().join("s.db");
+        let (dir, at) = (r.path().to_str().unwrap(), at.to_str().unwrap());
+        let cli = Cli::try_parse_from(["leyline", "-C", dir, "--store", at, "city"]).unwrap();
+        let board = Board::new(false);
+        let mut source = NoGrammarFirst {
+            board: &board,
+            reads: 0,
+            said: Vec::new(),
+        };
+        let followed = follow(&asked(&cli), words, &board, &mut source, &Bell::default());
+        assert_eq!(followed, Err(Unfollowed::WatchEnded));
+        assert_eq!(source.reads, 2);
+        let language = for_path("a.py").unwrap().name;
+        assert_eq!(source.said[0]["state"], "failed");
+        assert_eq!(
+            source.said[0]["error"],
+            format!("leyline: the {language} grammar could not be had: refused for the test")
+        );
+        assert_ne!(source.said[1]["state"], "failed");
+        assert!(board.answer().is_some());
     }
 
     #[test]

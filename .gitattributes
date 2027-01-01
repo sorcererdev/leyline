@@ -1,3 +1,5 @@
 # Text is checked out with LF on every system: the tests compare the files of the
 # repository byte for byte, and a checkout with CRLF would change them.
 * text=auto eol=lf
+# The record files of old formats are kept byte for byte.
+*.db binary

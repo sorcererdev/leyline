@@ -16,6 +16,7 @@ use super::board::Board;
 use super::follow;
 use super::follow::Words;
 use super::source::Source;
+use crate::adapters::env::GrammarsInForce;
 use crate::error::Unfollowed;
 
 /// The folder read from the disk, unwatched: the answering thread watches.
@@ -25,10 +26,11 @@ impl Source for Unwatched {
     fn read(
         &mut self,
         repo: &Repo,
+        grammars: &GrammarsInForce,
         base: &CommitId,
         options: &Options,
     ) -> Result<Folder, sorcerer_leyline_history::Error> {
-        Folder::read(repo, base, options)
+        Folder::read(repo, grammars, base, options)
     }
 
     fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, Unfollowed> {

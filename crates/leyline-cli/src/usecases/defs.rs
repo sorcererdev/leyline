@@ -5,6 +5,7 @@ use sorcerer_leyline_history::domain::def_at::DefAt;
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_history::usecases::syntactic::{defs_at, index_tree};
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::store::Store;
 
 use crate::domain::paths::within;
@@ -26,8 +27,8 @@ pub(crate) struct Request {
 /// keeps those under the PATH. The PATH is made a path from the repository's root only
 /// then: a PATH outside the repository fails after the index is said and the store
 /// written, and a PATH that matches no file is said, as typed, after the index.
-pub(crate) fn defs<R: Repository, S: Store, N: Notes, P: TypedPaths>(
-    reading: &mut Reading<'_, R, S, N>,
+pub(crate) fn defs<R: Repository, S: Store, N: Notes, P: TypedPaths, G: Grammars>(
+    reading: &mut Reading<'_, R, S, N, G>,
     typed_paths: &P,
     request: &Request,
 ) -> Result<Defs, Error> {
@@ -35,6 +36,7 @@ pub(crate) fn defs<R: Repository, S: Store, N: Notes, P: TypedPaths>(
     let summary = index_tree(
         view.repo,
         &mut *reading.store,
+        view.grammars,
         &request.commit,
         view.options,
     )?;

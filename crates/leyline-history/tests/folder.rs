@@ -4,6 +4,7 @@ use std::sync::Once;
 use sorcerer_leyline_history::{
     BlobId, Change, CommitId, Error, Folder, IgnoreSet, MAX_FILE_BYTES, Options, Repo,
 };
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_platform::{files, paths, testing};
 use sorcerer_leyline_testkit::{TestRepo, empty_git_config};
 
@@ -56,7 +57,7 @@ fn read(r: &TestRepo, head: &CommitId) -> Folder {
 
 fn read_with(r: &TestRepo, head: &CommitId, options: &Options) -> Folder {
     let repo = Repo::discover(r.path()).unwrap();
-    Folder::read(&repo, head, options).unwrap()
+    Folder::read(&repo, grammars(), head, options).unwrap()
 }
 
 fn paths(f: &Folder) -> Vec<String> {
@@ -325,7 +326,7 @@ fn a_bare_repository_has_no_folder() {
         bare.path().to_str().unwrap(),
     ]);
     let repo = Repo::discover(bare.path()).unwrap();
-    let err = Folder::read(&repo, &head, &Options::default())
+    let err = Folder::read(&repo, grammars(), &head, &Options::default())
         .err()
         .unwrap();
     assert!(matches!(err, Error::NoWorkingFolder), "{err}");
@@ -336,7 +337,7 @@ fn sparse_checkout_is_refused() {
     let (r, head) = setup();
     r.git(&["config", "core.sparseCheckout", "true"]);
     let repo = Repo::discover(r.path()).unwrap();
-    let err = Folder::read(&repo, &head, &Options::default())
+    let err = Folder::read(&repo, grammars(), &head, &Options::default())
         .err()
         .unwrap();
     assert!(matches!(err, Error::SparseCheckout), "{err}");
@@ -357,7 +358,7 @@ fn a_linked_working_tree_reads_its_own_folder() {
     ]);
     std::fs::write(linked.join("a.py"), "def one():\n    return 10\n").unwrap();
     let there = Repo::discover(&linked).unwrap();
-    let f = Folder::read(&there, &head, &Options::default()).unwrap();
+    let f = Folder::read(&there, grammars(), &head, &Options::default()).unwrap();
     assert_eq!(paths(&f), vec!["a.py"]);
     assert!(read(&r, &head).changes().is_empty());
 }
@@ -554,7 +555,7 @@ fn folder_listing(
     options: &Options,
 ) -> (Vec<String>, [u32; 4], Vec<String>) {
     let repo = Repo::discover(r.path()).unwrap();
-    let folder = Folder::read(&repo, head, options).unwrap();
+    let folder = Folder::read(&repo, grammars(), head, options).unwrap();
     let id = folder.id.clone();
     let repo = repo.with_folder(folder);
     let listing = repo.files_at(&id, &options.ignore).unwrap();
@@ -722,7 +723,7 @@ fn changes_from_a_commit_before_the_base_are_those_of_the_commit_the_folder_beco
     r.write("a.py", "def one():\n    return 10\n");
     r.write("new.py", "n = 1\n");
     r.remove("pkg/b.py");
-    let folder = Folder::read(&repo, &c1, &Options::default()).unwrap();
+    let folder = Folder::read(&repo, grammars(), &c1, &Options::default()).unwrap();
     let fid = folder.id.clone();
     let with = Repo::discover(r.path()).unwrap().with_folder(folder);
     let from_folder = with.changed_paths(Some(&c0), &fid).unwrap();

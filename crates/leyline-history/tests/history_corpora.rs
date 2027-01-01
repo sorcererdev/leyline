@@ -11,6 +11,7 @@ use sorcerer_leyline_history::{
     CommitId, CommitInfo, HistorySummary, Options, Repo, events_at, index_history, lineages_at,
     tree_listings_on_this_thread,
 };
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_store::{EventKind, LineageId, LineageStore, SqliteStore};
 
 fn measure(name: &str) {
@@ -72,8 +73,14 @@ fn index_timed(
 ) -> (HistorySummary, Duration, u64) {
     let listings = tree_listings_on_this_thread();
     let start = Instant::now();
-    let summary =
-        index_history(repo, store, std::slice::from_ref(head), &Options::default()).unwrap();
+    let summary = index_history(
+        repo,
+        store,
+        grammars(),
+        std::slice::from_ref(head),
+        &Options::default(),
+    )
+    .unwrap();
     let elapsed = start.elapsed();
     let listings = tree_listings_on_this_thread() - listings;
     (summary, elapsed, listings)

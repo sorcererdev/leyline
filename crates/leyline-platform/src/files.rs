@@ -45,6 +45,97 @@ fn create_new(path: &Path, _mode: u32) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
+/// Makes the folder `dir`, for its owner alone. The one it goes in must be there. It fails
+/// with `AlreadyExists` when anything is at `dir`.
+///
+/// On Unix it has mode `0700`. On Windows it has the rights that the folder it is in gives.
+///
+/// Example: `create_private_directory(&data.join("leyline"))`.
+pub fn create_private_directory(dir: &Path) -> io::Result<()> {
+    create_directory_here(dir)
+}
+
+#[cfg(unix)]
+fn create_directory_here(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(dir)
+}
+
+#[cfg(windows)]
+fn create_directory_here(dir: &Path) -> io::Result<()> {
+    std::fs::create_dir(dir)
+}
+
+/// What a file or a folder keeps when it is renamed or moved on its disk, and what no copy of
+/// it has: its number there, and when it was made. `None` where the system does not say both.
+///
+/// The disk is not part of it, as a disk can get another number each time it is put in. A
+/// copy of a whole disk has the same numbers and times as the first.
+///
+/// On Unix it is the inode and the time of birth, on Windows the file's index and the time of
+/// creation.
+///
+/// Example: after `rename(a, b)`, `identity_of(b)` is what `identity_of(a)` was; after
+/// `cp -R b c`, that of `c` is another.
+pub fn identity_of(path: &Path) -> Option<u128> {
+    let (number, made) = number_and_birth(path)?;
+    (number != 0 && made != 0).then(|| u128::from(number) << 64 | u128::from(made))
+}
+
+#[cfg(unix)]
+fn number_and_birth(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok()?;
+    let made = meta.created().ok()?;
+    let made = made.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((meta.ino(), u64::try_from(made.as_nanos()).ok()?))
+}
+
+#[cfg(windows)]
+fn number_and_birth(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+    };
+    // No right is asked for, so one that another program holds is told too. The flag is what
+    // opens a folder.
+    let mut options = OpenOptions::new();
+    options.access_mode(0);
+    options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    let file = options.open(path).ok()?;
+    let mut told = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open until `file` is dropped, and `told` is what the call fills.
+    let is_told = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut told) } != 0;
+    let whole = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
+    let made = told.ftCreationTime;
+    is_told.then(|| {
+        (
+            whole(told.nFileIndexHigh, told.nFileIndexLow),
+            whole(made.dwHighDateTime, made.dwLowDateTime),
+        )
+    })
+}
+
+/// Has the names in `dir` on the disk when it returns, so that a file made or renamed there
+/// keeps its name when the power fails.
+///
+/// On Windows it does nothing: a directory is flushed there only by a program with an
+/// administrator's rights, and the file system keeps a log of its names itself.
+pub fn sync_directory(dir: &Path) -> io::Result<()> {
+    sync_names(dir)
+}
+
+#[cfg(unix)]
+fn sync_names(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+#[cfg(windows)]
+fn sync_names(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// `path` open for reading, refused when its last component is a link: a link is never
 /// read through. [`refused_link`] says whether an error is that refusal.
 ///
@@ -473,6 +564,30 @@ mod tests {
     use crate::testing::{link_to, not_run};
     use std::ffi::OsStr;
     use std::io::Read;
+
+    #[test]
+    fn a_directory_is_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("made"), "").unwrap();
+        sync_directory(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn a_moved_folder_keeps_its_identity_and_a_new_one_has_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir(&a).unwrap();
+        let Some(identity) = identity_of(&a) else {
+            let test = "a_moved_folder_keeps_its_identity_and_a_new_one_has_another";
+            return not_run(test, "the file system does not say when a folder was made");
+        };
+        std::fs::write(a.join("inside"), "").unwrap();
+        std::fs::rename(&a, &b).unwrap();
+        assert_eq!(identity_of(&b), Some(identity));
+        std::fs::create_dir(&a).unwrap();
+        assert_ne!(identity_of(&a), Some(identity));
+        assert_eq!(identity_of(&dir.path().join("none")), None);
+    }
 
     #[test]
     fn a_private_file_is_made_once() {

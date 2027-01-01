@@ -67,9 +67,10 @@ fn window_hashes(items: &[String], width: usize, header: &[u8]) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::similarity;
+    use crate::adapters::testing;
     use crate::budget::Budget;
     use crate::domain::parsed::parse_file;
-    use crate::domain::registry::{TEST_GRAMMAR, by_name};
+    use crate::domain::registry::TEST_GRAMMAR;
 
     #[test]
     fn identical_lists_score_one_and_disjoint_score_zero() {
@@ -87,7 +88,7 @@ mod tests {
 
     /// The shingles of the last definition in `src`.
     fn shingles(src: &str) -> Vec<u64> {
-        let lang = by_name(TEST_GRAMMAR).unwrap();
+        let lang = testing::ready(TEST_GRAMMAR);
         let p = parse_file(lang, src.as_bytes(), Budget::unlimited()).unwrap();
         p.shingles(p.defs().defs.len() - 1).unwrap().unwrap()
     }

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sorcerer_leyline_history::{CommitId, Options, Repo, SemanticDiff, lineages_at, semantic_diff};
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_lang::{Definition, address, container, own_name, parse_address};
 use sorcerer_leyline_store::{LineageId, LineageStore, Oid, SqliteStore};
 
@@ -81,7 +82,8 @@ pub fn diff_is_complete(
     b: &CommitId,
     options: &Options,
 ) -> Result<(), String> {
-    let d = semantic_diff(repo, store, a, b, options).map_err(|e| format!("semantic_diff: {e}"))?;
+    let d = semantic_diff(repo, store, grammars(), a, b, options)
+        .map_err(|e| format!("semantic_diff: {e}"))?;
     let store = &*store;
     let (old, new) = (
         places(repo, store, a, options)?,

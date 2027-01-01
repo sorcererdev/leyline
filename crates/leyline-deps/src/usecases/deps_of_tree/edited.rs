@@ -8,6 +8,7 @@ use sorcerer_leyline_history::domain::options::Options;
 use sorcerer_leyline_history::error::Error;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_lang::domain::registry::Language;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use super::deps::Ask;
 use super::derive::{Meanings, derive};
@@ -22,11 +23,12 @@ use crate::ports::workplace::Workplace;
 
 /// What the indexer says of `commit`'s tree with `edits` laid over, and the graph the
 /// engine derives from it, as [`crate::edited_tree`] says, the indexer run in
-/// `workplace`.
+/// `workplace` and the files parsed with `grammars`.
 #[allow(clippy::too_many_arguments)]
-pub fn edited_tree<R: Repository, W: Workplace>(
+pub fn edited_tree<R: Repository, W: Workplace, G: Grammars + ?Sized>(
     repo: &R,
     workplace: &W,
+    grammars: &G,
     commit: &CommitId,
     language: &'static Language,
     options: &Options,
@@ -103,6 +105,7 @@ pub fn edited_tree<R: Repository, W: Workplace>(
     };
     let derived = derive(
         repo,
+        grammars,
         commit,
         language,
         config,

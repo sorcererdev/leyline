@@ -19,6 +19,7 @@ use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::usecases::deps_of_tree;
 use sorcerer_leyline_deps::{Ask, DepsConfig, Found, TreeDeps, Unavailable, deps_at, find_in};
 use sorcerer_leyline_history::{CommitId, Error, Options, Repo};
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_store::{Oid, SqliteDepsStore};
 use sorcerer_leyline_testkit::{StandIn, TestRepo, fake_indexer, helper_program};
 
@@ -91,6 +92,7 @@ fn ask_counting(
         &Repo::discover(repo).unwrap(),
         deps,
         dir,
+        grammars(),
         commit,
         python(),
         &Options::default(),
@@ -220,6 +222,7 @@ fn the_use_case_runs_over_a_workplace_that_is_not_the_disk() {
         &repo,
         &mut disk_deps,
         on_disk.path(),
+        grammars(),
         &commit,
         python(),
         &options,
@@ -244,6 +247,7 @@ fn the_use_case_runs_over_a_workplace_that_is_not_the_disk() {
         &repo,
         &mut deps,
         &workplace,
+        grammars(),
         &commit,
         python(),
         &options,
@@ -257,6 +261,7 @@ fn the_use_case_runs_over_a_workplace_that_is_not_the_disk() {
         &repo,
         &mut deps,
         &workplace,
+        grammars(),
         &commit,
         python(),
         &options,

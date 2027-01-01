@@ -1,9 +1,10 @@
 //! Python's frame and blank text: the same but for names and values, and the runs of
 //! the blank text. Each row is a definition name and two sources that both define it.
 
+use sorcerer_leyline_lang::adapters::testing;
 use sorcerer_leyline_lang::{
-    Budget, Hash, Idents, Language, LikenessText, analyze, by_name, for_test, likeness_text,
-    normalized_text, parse_file, similarity,
+    Budget, Hash, Idents, LikenessText, Ready, analyze, for_test, likeness_text, normalized_text,
+    parse_file, similarity,
 };
 
 const LANGUAGE_TOML: &str = include_str!("../../../languages/python/language.toml");
@@ -13,16 +14,16 @@ const LIKENESS_TOML: &str = include_str!("../../../languages/python/likeness.tom
 /// The run the tests read runs of, `ALIKE_RUN`'s starting value.
 const RUN: usize = 5;
 
-fn py() -> &'static Language {
-    by_name("python").unwrap()
+fn py() -> &'static Ready {
+    testing::ready("python")
 }
 
 /// Python as it is registered but read with no `likeness.toml`.
-fn bare() -> Language {
-    for_test("python", "python", LANGUAGE_TOML, TAGS_SCM)
+fn bare() -> Ready {
+    for_test("python", testing::ready("python"), LANGUAGE_TOML, TAGS_SCM)
 }
 
-fn index(lang: &Language, name: &str, src: &str) -> usize {
+fn index(lang: &Ready, name: &str, src: &str) -> usize {
     analyze(lang, src.as_bytes())
         .defs
         .iter()
@@ -410,8 +411,14 @@ fn sources() -> Vec<String> {
 fn nothing_existing_moves() {
     let without = bare();
     let with = bare().with_likeness(LIKENESS_TOML);
-    assert_eq!(without.data_fingerprint(), with.data_fingerprint());
-    assert_eq!(without.data_fingerprint(), py().data_fingerprint());
+    assert_eq!(
+        without.language().data_fingerprint(),
+        with.language().data_fingerprint()
+    );
+    assert_eq!(
+        without.language().data_fingerprint(),
+        py().language().data_fingerprint()
+    );
     for src in sources() {
         let (a, b) = (
             analyze(&without, src.as_bytes()),
@@ -462,8 +469,8 @@ fn with_no_literal_kinds_the_frame_is_the_skeleton() {
 fn the_data_files_parse() {
     // (language, a definition holding a literal)
     for (name, src) in [("python", "X = 1\n"), ("haskell", "x = 1\n")] {
-        let lang = by_name(name).unwrap();
-        assert!(!lang.test_paths().is_empty(), "{name}");
+        let lang = testing::ready(name);
+        assert!(!lang.language().test_paths().is_empty(), "{name}");
         assert_ne!(
             likeness_text(lang, src.as_bytes(), 1, LikenessText::Frame),
             normalized_text(lang, src.as_bytes(), 1, Idents::Indexed),
@@ -471,7 +478,7 @@ fn the_data_files_parse() {
         );
     }
     assert_eq!(
-        py().test_paths(),
+        py().language().test_paths(),
         [
             "tests/",
             "test/",
@@ -481,7 +488,7 @@ fn the_data_files_parse() {
             "conftest.py"
         ]
     );
-    assert!(bare().test_paths().is_empty());
+    assert!(bare().language().test_paths().is_empty());
 }
 
 #[test]

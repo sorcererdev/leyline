@@ -1280,9 +1280,39 @@ fn git_dir(h: &History) -> String {
         .to_string()
 }
 
-/// The lines of `doctor`'s human output from the first language's on.
-fn doctor_languages(out: &str) -> &str {
-    &out[out.find("\nhaskell: ").expect("the languages") + 1..]
+/// The lines of `doctor`'s human output from the first language's on, but the grammar
+/// lines: each language's lines end with its grammar's, there in the tests' folder, which
+/// is checked here, so that the lines of the indexers are compared alone.
+fn doctor_languages(out: &str) -> String {
+    let languages = &out[out.find("\nhaskell: ").expect("the languages") + 1..];
+    let mut kept = String::new();
+    let mut grammars = Vec::new();
+    for line in languages.split_inclusive('\n') {
+        if line.starts_with("  grammar: ") {
+            grammars.push(line.to_string());
+        } else {
+            if !line.starts_with(' ') {
+                assert_eq!(grammars.len(), names_before(&kept), "{languages}");
+            }
+            kept.push_str(line);
+        }
+    }
+    let mut names: Vec<&str> = sorcerer_leyline_lang::all()
+        .iter()
+        .map(|l| l.name)
+        .collect();
+    names.sort_unstable();
+    let expected: Vec<String> = names
+        .iter()
+        .map(|n| common::grammar_there_line(n))
+        .collect();
+    assert_eq!(grammars, expected, "{languages}");
+    kept
+}
+
+/// How many languages' first lines are in `lines`.
+fn names_before(lines: &str) -> usize {
+    lines.lines().filter(|l| !l.starts_with(' ')).count()
 }
 
 /// A user's folder with no copy in it, a directory to put stand-ins in, and a helper
@@ -1509,7 +1539,8 @@ fn assert_doctor_with_nothing_installed(h: &History, p: &Places, folder: &Path) 
             "version": null, "pinned": "0.6.8",
             "reason": "unavailable: scip-python is not installed",
             "setup": { "folder": folder.display().to_string(), "installed": false },
-            "helpers": [{ "program": "node", "found": null }]
+            "helpers": [{ "program": "node", "found": null }],
+            "grammar": common::grammar_there_json("python")
         })
     );
 }
@@ -1588,7 +1619,7 @@ fn assert_doctor_with_an_unexecutable_copy(h: &History, p: &Places, copy: &Path)
 
 // No folder can be told: there is no copy to report.
 fn assert_doctor_with_no_folder_to_look_in(h: &History, p: &Places) {
-    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     // Neither the user's home nor any variable a cache folder is read from.
     for (home, _) in testing::user_home_vars(Path::new("")) {
         cmd.env_remove(home);
@@ -1659,33 +1690,42 @@ fn assert_doctor_json_with_the_indexer_by_variable(h: &History, p: &Places) -> S
             "languages": [
                 { "language": "haskell", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
-                  "helpers": null },
+                  "helpers": null,
+                  "grammar": common::grammar_there_json("haskell") },
                 { "language": "javascript", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
-                  "helpers": null },
+                  "helpers": null,
+                  "grammar": common::grammar_there_json("javascript") },
                 { "language": "json", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
-                  "helpers": null },
+                  "helpers": null,
+                  "grammar": common::grammar_there_json("json") },
                 { "language": "markdown", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
-                  "helpers": null },
+                  "helpers": null,
+                  "grammar": common::grammar_there_json("markdown") },
                 { "language": "python", "indexer": "scip-python",
                   "found": fake.display().to_string(), "found_by": "variable",
                   "version": "fake 1.0", "pinned": "0.6.8", "reason": null,
                   "setup": { "folder": p.folder().display().to_string(), "installed": false },
-                  "helpers": [{ "program": "node", "found": h.node().display().to_string() }] },
+                  "helpers": [{ "program": "node", "found": h.node().display().to_string() }],
+                  "grammar": common::grammar_there_json("python") },
                 { "language": "rust", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
-                  "helpers": null },
+                  "helpers": null,
+                  "grammar": common::grammar_there_json("rust") },
                 { "language": "toml", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
-                  "helpers": null },
+                  "helpers": null,
+                  "grammar": common::grammar_there_json("toml") },
                 { "language": "tsx", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
-                  "helpers": null },
+                  "helpers": null,
+                  "grammar": common::grammar_there_json("tsx") },
                 { "language": "typescript", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
-                  "helpers": null }
+                  "helpers": null,
+                  "grammar": common::grammar_there_json("typescript") }
             ]
         })
     );
@@ -1709,6 +1749,10 @@ fn assert_doctor_json_keys_in_order(raw: &str) {
         "helpers",
         "program",
         "found",
+        "grammar",
+        "state",
+        "path",
+        "why",
     ] {
         at += python[at..]
             .find(&format!("\"{key}\":"))
@@ -1863,7 +1907,7 @@ fn doctor_names_a_foreign_database() {
 fn doctor_outside_a_repository_fails() {
     let dir = tempfile::tempdir().unwrap();
     let home = common::empty_home();
-    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
@@ -2955,7 +2999,7 @@ mod a_signal_during_a_run {
     /// `leyline -C <repo> --store <store> diff HEAD~1 HEAD --json` with `program` the
     /// indexer.
     fn diff(h: &History, program: &Path, home: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
+        let mut command = crate::common::leyline_program();
         command
             .env("LEYLINE_HOME", home)
             .envs(indexer_env(h, program));
@@ -3086,7 +3130,7 @@ mod a_signal_during_a_run {
         std::fs::create_dir_all(&path).unwrap();
         let installer = starting_a_child(&tools, "installer");
         let node = helper_program(&tools);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
+        let mut command = crate::common::leyline_program();
         command
             .env_remove("LEYLINE_SCIP_PYTHON")
             .env("LEYLINE_HOME", &home)

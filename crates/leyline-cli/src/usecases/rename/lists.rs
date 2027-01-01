@@ -19,8 +19,8 @@ use crate::ports::working_folder::WorkingFolder;
 
 /// The three lists of what renaming `made.members` does not update; what the folder's
 /// reading did not keep is read again from `on_disk`.
-pub(super) fn lists<R: Repository, N, F: WorkingFolder>(
-    view: &RepoView<'_, R, N>,
+pub(super) fn lists<R: Repository, N, F: WorkingFolder, G>(
+    view: &RepoView<'_, R, N, G>,
     on_disk: &F,
     made: &Made,
 ) -> Result<Lists, Error> {
@@ -67,8 +67,8 @@ pub(super) fn lists<R: Repository, N, F: WorkingFolder>(
 /// no edit: in each file changed or new, each identifier leaf spelled as the old name or
 /// as the new one; each file held or broken for a syntax error that holds either word
 /// as a whole word, as one item with no line.
-fn uncommitted<R, N, F: WorkingFolder>(
-    view: &RepoView<'_, R, N>,
+fn uncommitted<R, N, F: WorkingFolder, G>(
+    view: &RepoView<'_, R, N, G>,
     on_disk: &F,
     made: &Made,
 ) -> Result<Vec<NotSettled>, Error> {
@@ -87,7 +87,7 @@ fn uncommitted<R, N, F: WorkingFolder>(
             continue;
         };
         out.extend(uncommitted_in(
-            language,
+            made.tree.ready,
             &change.path,
             bytes,
             words,

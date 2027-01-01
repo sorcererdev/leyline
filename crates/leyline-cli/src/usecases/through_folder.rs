@@ -8,6 +8,7 @@ use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::domain::semantic_diff::SemanticDiff;
 use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::store::Store;
 
 use crate::domain::deps_request::{DepsArgs, Without};
@@ -48,8 +49,8 @@ pub(crate) struct Request<'a> {
 /// `needed` set, a half that cannot be had fails the command for the reasons that fail
 /// one; a reason that does not fail goes on, said in its language's entry only: with
 /// `needed` set nothing is said through the notes, whatever the reason.
-pub(crate) fn diff_at_folder<R, N, D, W, I, S, F>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn diff_at_folder<R, N, D, W, I, S, F, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     store: &S,
     folder: &F,
@@ -63,6 +64,7 @@ where
     I: Indexers,
     S: Store,
     F: WorkingFolder,
+    G: Grammars,
 {
     let (entries, tables) = heads_tables(view, asking, asked)?;
     let mut w = worktree_of(view, store, asked.folder, asked.diff)?;
@@ -91,8 +93,8 @@ enum Head {
 /// at HEAD; and the tables had, in the same order. Built here, not by the questions'
 /// `tables`, which fails on a half that cannot be had. No target is found in these
 /// tables, so `without_indexer`, which only finding one reads, means nothing.
-fn heads_tables<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+fn heads_tables<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     asked: &Request<'_>,
 ) -> Result<(Heads, Tables), Error>
@@ -102,6 +104,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let at_head = languages_at(view, asked.base)?;
     let mut all = at_head.clone();
@@ -216,7 +219,15 @@ mod tests {
         )
         .unwrap();
         let env = &bench.env;
-        let diff = semantic_diff(&env.repo, &mut store, &base, &folder, &env.options).unwrap();
+        let diff = semantic_diff(
+            &env.repo,
+            &mut store,
+            sorcerer_leyline_lang::adapters::testing::grammars(),
+            &base,
+            &folder,
+            &env.options,
+        )
+        .unwrap();
         let heard = Heard::default();
         let mut half = HeardHalf::new(&heard, index, &["a.py", "b.py"]);
         let disk = HeardFolder {

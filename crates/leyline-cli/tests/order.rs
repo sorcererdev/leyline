@@ -3443,8 +3443,7 @@ fn ask_ending(r: &TestRepo, args: &[&str], code: i32) -> (Out, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let path = tempfile::tempdir().unwrap();
-    let out = assert_cmd::Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_NODE")
@@ -3602,7 +3601,7 @@ fn city_watch_whose_address_cannot_be_written_fails_and_ends() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let path = tempfile::tempdir().unwrap();
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+    let mut child = crate::common::leyline_program()
         .env("LEYLINE_HOME", home.path())
         .env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_NODE")
@@ -3790,26 +3789,43 @@ fn doctor_git_dir(r: &TestRepo) -> std::path::PathBuf {
 }
 
 /// The whole text `doctor` gives with the store and the dependency file of `m` in the
-/// states `states`, with `python` the lines of the one language that has an indexer.
+/// states `states`, with `python` the lines of the one language that has an indexer:
+/// each language's lines end with its grammar's, there in the tests' folder.
 fn doctor_text(r: &TestRepo, m: &Machine, states: [&str; 2], python: &str) -> String {
-    format!(
+    let no_indexer = |language: &str| {
+        format!(
+            "{language}: no indexer\n{}",
+            common::grammar_there_line(language)
+        )
+    };
+    let mut out = format!(
         "repository: {}\n\
          store: {} ({})\n\
-         dependency file: {} ({})\n\
-         haskell: no indexer\n\
-         javascript: no indexer\n\
-         json: no indexer\n\
-         markdown: no indexer\n\
-         {python}\
-         rust: no indexer\n\
-         toml: no indexer\n\
-         tsx: no indexer\n\
-         typescript: no indexer\n",
+         dependency file: {} ({})\n",
         doctor_git_dir(r).display(),
         states[0],
         m.store().display(),
         states[1],
         m.deps_file().display(),
+    );
+    for language in ["haskell", "javascript", "json", "markdown"] {
+        out.push_str(&no_indexer(language));
+    }
+    out.push_str(python);
+    out.push_str(&common::grammar_there_line("python"));
+    for language in ["rust", "toml", "tsx", "typescript"] {
+        out.push_str(&no_indexer(language));
+    }
+    out
+}
+
+/// The JSON `grammar` of `language`, there in the tests' folder, indented as in the
+/// document.
+fn grammar_json(language: &str) -> String {
+    format!(
+        "{{\n        \"state\": \"there\",\n        \"path\": {},\n        \
+         \"why\": null\n      }}",
+        quoted_path(&common::tests_grammar(language))
     )
 }
 
@@ -3819,7 +3835,8 @@ fn no_indexer_json(language: &str) -> String {
         "    {{\n      \"language\": \"{language}\",\n      \"indexer\": null,\n      \
          \"found\": null,\n      \"found_by\": null,\n      \"version\": null,\n      \
          \"pinned\": null,\n      \"reason\": \"no indexer\",\n      \"setup\": null,\n      \
-         \"helpers\": null\n    }}"
+         \"helpers\": null,\n      \"grammar\": {}\n    }}",
+        grammar_json(language)
     )
 }
 
@@ -3854,9 +3871,10 @@ impl PythonJson<'_> {
              \"version\": {version},\n      \"pinned\": \"0.6.8\",\n      \
              \"reason\": {},\n      \"setup\": {setup},\n      \"helpers\": [\n        \
              {{\n          \"program\": \"node\",\n          \"found\": {}\n        }}\n      \
-             ]\n    }}",
+             ],\n      \"grammar\": {}\n    }}",
             or_null(self.reason.map(quoted)),
             or_null(self.node.map(quoted_path)),
+            grammar_json("python"),
         )
     }
 }
@@ -4182,7 +4200,7 @@ fn doctor_with_a_copy_that_cannot_be_run_says_it_is_not_installed() {
 /// neither the user's home nor any variable a cache folder is read from is set. The
 /// helper is named by its variable, and `PATH` is the folder of stand-ins.
 fn doctor_without_a_home(h: &History, m: &Machine, json: bool) -> Out {
-    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    let mut cmd = crate::common::leyline_command();
     for (home, _) in sorcerer_leyline_platform::testing::user_home_vars(Path::new("")) {
         cmd.env_remove(home);
     }
@@ -4315,7 +4333,7 @@ fn doctor_outside_a_repository_fails_naming_the_folder() {
     let m = Machine::new();
     let outside = tempfile::tempdir().unwrap();
     for json in [false, true] {
-        let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+        let mut cmd = crate::common::leyline_command();
         cmd.env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
             .env("LEYLINE_HOME", &m.home)
             .env("PATH", &m.bin)
@@ -4454,7 +4472,7 @@ fn setup_whose_reader_is_gone_installs_and_ends_as_a_failed_write_ends() {
     let path = tempfile::tempdir().unwrap();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+    let mut child = crate::common::leyline_program()
         .env_remove("LEYLINE_SCIP_PYTHON")
         .env("LEYLINE_HOME", &m.home)
         .env("PATH", path.path())
@@ -4506,7 +4524,7 @@ fn defs_whose_reader_is_gone_indexes_and_ends_as_a_failed_write_ends() {
     let path = tempfile::tempdir().unwrap();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+    let mut child = crate::common::leyline_program()
         .env("LEYLINE_HOME", home.path())
         .env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_NODE")

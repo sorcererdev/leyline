@@ -1,7 +1,8 @@
-use sorcerer_leyline_lang::{Definition, Hash, Idents, Language, analyze, normalized_text};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Definition, Hash, Idents, Ready, analyze, normalized_text};
 
-fn py() -> &'static Language {
-    sorcerer_leyline_lang::by_name("python").unwrap()
+fn py() -> &'static Ready {
+    testing::ready("python")
 }
 
 fn index_of(defs: &[Definition], name: &str) -> usize {

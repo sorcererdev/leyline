@@ -27,7 +27,9 @@ use sorcerer_leyline_lang::budget::Budget;
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::extract::analyze_within;
 use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::ready::Ready;
 use sorcerer_leyline_lang::domain::registry::{Language, by_name};
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Found, Tables, find_with, no_indexer_failure};
@@ -87,8 +89,8 @@ pub(crate) struct Request<'a> {
 /// and said), the three lists of what was not updated, and the files written in
 /// `folder` unless it is a dry run. A rename refused, a check failed or a write that
 /// did not happen is the error, nothing written.
-pub(crate) fn rename<R, N, D, W, I, F, C>(
-    view: &RepoView<'_, R, N>,
+pub(crate) fn rename<R, N, D, W, I, F, C, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     folder: &F,
     clock: &C,
@@ -102,6 +104,7 @@ where
     I: Indexers,
     F: WorkingFolder,
     C: Clock,
+    G: Grammars,
 {
     let (head, new) = (&request.head, request.new);
     let tables = tables(view, asking, &head.commit, &head.typed, &TABLES);
@@ -118,15 +121,11 @@ where
 
     let seconds = view.options.file_budget_seconds;
     let sources = sources_of(view.repo, &deps)?;
-    let parsed = parsed(target.language, &deps, &sources, seconds)?;
-    let tree = Tree::new(
-        target.language,
-        target.config,
-        &deps,
-        &parsed,
-        &positions.positions,
-    )
-    .map_err(|path| over_budget(&path, seconds))?;
+    // The half holds the target's file, so a file of the language is parsed here.
+    let ready = view.grammars.ready(target.language)?;
+    let parsed = parsed(ready, &deps, &sources, seconds)?;
+    let tree = Tree::new(ready, target.config, &deps, &parsed, &positions.positions)
+        .map_err(|path| over_budget(&path, seconds))?;
     let ids = sharing_the_address(&deps, &target.address);
     let renamed = edits::edits(&tree, &ids, new).map_err(refused)?;
     let read = folder.read_on(&head.commit)?;
@@ -265,8 +264,8 @@ fn had<T>(
 
 /// The dependency half and the positions of `language` at HEAD, or why they cannot be
 /// had, asked through the half that had HEAD's tables.
-fn halves<R, N, D, W, I>(
-    view: &RepoView<'_, R, N>,
+fn halves<R, N, D, W, I, G>(
+    view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
     head: &Revision,
     language: &'static Language,
@@ -277,6 +276,7 @@ where
     D: DepsFile,
     W: Workplace,
     I: Indexers,
+    G: Grammars,
 {
     let asked = HalfAsked {
         commit: &head.commit,
@@ -293,8 +293,8 @@ where
 
 /// Refuses the rename when the indexer did not read the target's file, `target_path`, or
 /// a stub is beside it; HEAD's files are listed between the two, for the second.
-fn target_file_is_read<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn target_file_is_read<R: Repository, N, G>(
+    view: &RepoView<'_, R, N, G>,
     commit: &CommitId,
     config: &DepsConfig,
     positions: &TreePositions,
@@ -314,9 +314,10 @@ fn sources_of<R: Repository>(repo: &R, deps: &TreeDeps) -> Result<Vec<Vec<u8>>, 
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Each file of the dependency half parsed from `sources` within the file budget.
+/// Each file of the dependency half parsed from `sources` within the file budget, as
+/// `ready`, the half's language, parses it.
 fn parsed<'s>(
-    language: &'static Language,
+    ready: &'static Ready,
     deps: &TreeDeps,
     sources: &'s [Vec<u8>],
     seconds: f64,
@@ -326,7 +327,7 @@ fn parsed<'s>(
         .iter()
         .zip(sources)
         .map(|((path, _), source)| {
-            parse_file(language, source, Budget::seconds(seconds))
+            parse_file(ready, source, Budget::seconds(seconds))
                 .map_err(|_| over_budget(path, seconds))
         })
         .collect::<Result<Vec<ParsedFile>, _>>()?)
@@ -335,8 +336,8 @@ fn parsed<'s>(
 /// The failure of a `target` that no table holds when a language with no indexer has a
 /// file, as `users` gives it, from the definitions of those languages read from the
 /// commit's files without the lineage store; `show`'s failure when they cannot be read.
-fn without_indexer<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+fn without_indexer<R: Repository, N, G: Grammars>(
+    view: &RepoView<'_, R, N, G>,
     commit: &CommitId,
     target: &str,
 ) -> Error {
@@ -346,14 +347,17 @@ fn without_indexer<R: Repository, N>(
                 defs.iter().map(|(a, n)| (a.clone(), n.as_str())).collect();
             no_indexer_failure(&defs, target)
         }
+        // A grammar that cannot be had stops the command: it is never "names nothing".
+        Err(HistoryError::NoGrammar(e)) => Error::NoGrammar(e),
         Err(_) => not_one(target, &[]),
     }
 }
 
 /// The address and name of each definition of the files at `commit` of the languages
-/// with no indexer, each file read from its blob and analysed under the file budget.
-fn no_indexer_defs<R: Repository, N>(
-    view: &RepoView<'_, R, N>,
+/// with no indexer, each file read from its blob and analysed under the file budget, its
+/// language made ready by the view's grammars when the file is read.
+fn no_indexer_defs<R: Repository, N, G: Grammars>(
+    view: &RepoView<'_, R, N, G>,
     commit: &CommitId,
 ) -> Result<Vec<(String, String)>, HistoryError> {
     let seconds = view.options.file_budget_seconds;
@@ -363,7 +367,8 @@ fn no_indexer_defs<R: Repository, N>(
             continue;
         }
         let bytes = view.repo.read_blob(&file.blob)?;
-        let defs = analyze_within(language, &bytes, Budget::seconds(seconds))
+        let ready = view.grammars.ready(language)?;
+        let defs = analyze_within(ready, &bytes, Budget::seconds(seconds))
             .map_err(|_| over_budget(&file.path, seconds))?;
         for def in defs.defs {
             out.push((address(&file.path, &def.name), def.name));
@@ -480,7 +485,7 @@ mod tests {
         let mut half = HeardHalf::new(&heard, Ok(index().scip()), &paths).edited(edited);
         let folder = HeardDisk {
             heard: &heard,
-            disk: DiskFolder::new(&bench.env.repo, &bench.env.options),
+            disk: DiskFolder::new(&bench.env.repo, &bench.env.options, bench.env.grammars),
         };
         let request = Request {
             head,

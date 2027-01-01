@@ -14,7 +14,9 @@ use sorcerer_leyline_lang::budget::{Budget, OverBudget};
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::extract::Definition;
 use sorcerer_leyline_lang::domain::parsed::{Likeness, ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::ready::Ready;
 use sorcerer_leyline_lang::domain::registry::{Language, by_name};
+use sorcerer_leyline_lang::ports::grammars::Grammars;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
@@ -28,26 +30,34 @@ use crate::error::GatherError;
 /// the results are put back in the store's order, so a failure names the first file in
 /// path order whatever the thread count. `run` is the length of a run
 /// ([`crate::ALIKE_RUN`]).
-pub fn definitions<R: Repository, S: Store + LineageStore>(
+///
+/// The languages of the blobs to parse are asked of `grammars` before any is parsed,
+/// each once, and no other: a grammar that cannot be had is
+/// [`GatherError::NoGrammar`], and nothing is parsed.
+pub fn definitions<R: Repository, S: Store + LineageStore, G: Grammars + ?Sized>(
     repo: &R,
     store: &S,
+    grammars: &G,
     commit: &CommitId,
     options: &Options,
     run: usize,
 ) -> Result<Vec<Def>, GatherError> {
-    definitions_with(repo, store, commit, options, run, &by_name)
+    definitions_with(repo, store, grammars, commit, options, run, &by_name)
 }
 
 /// [`definitions`] with the languages found by `language`, from the name the store
-/// gives: for tests of a language that is not registered.
+/// gives: for tests of a language that is not registered. `grammars` must be able to
+/// make ready each language `language` gives.
 #[doc(hidden)]
-pub fn definitions_with<'l, R: Repository, S: Store + LineageStore>(
+#[allow(clippy::too_many_arguments)]
+pub fn definitions_with<R: Repository, S: Store + LineageStore, G: Grammars + ?Sized>(
     repo: &R,
     store: &S,
+    grammars: &G,
     commit: &CommitId,
     options: &Options,
     run: usize,
-    language: &(dyn Fn(&str) -> Option<&'l Language> + Sync),
+    language: &(dyn Fn(&str) -> Option<&'static Language> + Sync),
 ) -> Result<Vec<Def>, GatherError> {
     let stored: Vec<DefAt> = lineages_at(repo, store, commit, options)?
         .into_iter()
@@ -63,13 +73,15 @@ pub fn definitions_with<'l, R: Repository, S: Store + LineageStore>(
     }
     let mut unique: Vec<usize> = first.values().copied().collect();
     unique.sort_unstable();
+    let readies = ready_each(grammars, language, unique.iter().map(|&f| &files[f][0]))?;
     let seconds = options.file_budget_seconds;
     let parsed: Vec<Result<Vec<Likeness>, GatherError>> = unique
         .par_iter()
-        .map(|&f| {
+        .zip(&readies)
+        .map(|(&f, ready)| {
             let file = files[f];
             // A language the store names and nothing knows cannot give its definitions.
-            let lang = language(&file[0].language).ok_or_else(|| GatherError::Differs {
+            let lang = ready.ok_or_else(|| GatherError::Differs {
                 path: file[0].path.clone(),
             })?;
             let source = repo.read_blob(&file[0].blob)?;
@@ -118,6 +130,37 @@ pub fn definitions_with<'l, R: Repository, S: Store + LineageStore>(
                 test,
             });
         }
+    }
+    Ok(out)
+}
+
+/// The language of each of `files`, in order, ready to parse: None for a language that
+/// `language` does not know. Each language is asked of `grammars` once, serially, before
+/// any parse, so that a grammar that cannot be had fails the call and stops nothing
+/// half done. Languages are told apart by identity, so a language made for a test is
+/// never taken for the registered one of its name.
+fn ready_each<'d, G: Grammars + ?Sized>(
+    grammars: &G,
+    language: &(dyn Fn(&str) -> Option<&'static Language> + Sync),
+    files: impl Iterator<Item = &'d DefAt>,
+) -> Result<Vec<Option<&'static Ready>>, GatherError> {
+    let mut asked: Vec<(&'static Language, &'static Ready)> = Vec::new();
+    let mut out = Vec::new();
+    for file in files {
+        let Some(lang) = language(&file.language) else {
+            out.push(None);
+            continue;
+        };
+        let known = asked.iter().find(|(l, _)| std::ptr::eq(*l, lang));
+        let ready = match known {
+            Some((_, ready)) => *ready,
+            None => {
+                let ready = grammars.ready(lang)?;
+                asked.push((lang, ready));
+                ready
+            }
+        };
+        out.push(Some(ready));
     }
     Ok(out)
 }

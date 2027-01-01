@@ -1,9 +1,10 @@
 //! Haskell's definitions, found by the generic extractor from the data files alone.
 
-use sorcerer_leyline_lang::{Definition, FileDefs, Language, analyze};
+use sorcerer_leyline_lang::adapters::testing;
+use sorcerer_leyline_lang::{Definition, FileDefs, Ready, analyze};
 
-fn hs() -> &'static Language {
-    sorcerer_leyline_lang::by_name("haskell").unwrap()
+fn hs() -> &'static Ready {
+    testing::ready("haskell")
 }
 
 fn def<'a>(f: &'a FileDefs, name: &str) -> &'a Definition {

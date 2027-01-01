@@ -1,31 +1,28 @@
 //! The only file that names a language.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
-use crate::domain::attach::{self, AttachRule};
-use crate::domain::config::{LanguageConfig, LikenessConfig, TestsConfig};
-use crate::domain::rules::check_config;
+use crate::domain::config::{LanguageConfig, TestsConfig};
+use crate::domain::ready::Ready;
 
+/// A language's data: what its files in `languages/` say. It needs no grammar; a
+/// language ready to parse ([`Ready`]) is had for it through the port
+/// ([`Grammars`](crate::Grammars)).
 pub struct Language {
     pub name: &'static str,
     pub config: LanguageConfig,
-    grammar: tree_sitter::Language,
-    tags: tree_sitter::Query,
     files: GlobSet,
-    attach: Vec<AttachRule>,
     data: [u8; 32],
     deps: Option<&'static str>,
     setup: Option<&'static str>,
     setup_files: &'static [(&'static str, &'static str)],
-    likeness: LikenessConfig,
     test_paths: Vec<String>,
-    /// Each query asked of [`Language::query`], by its text, compiled once.
-    queries: Mutex<Vec<(String, Arc<tree_sitter::Query>)>>,
-    /// How many queries [`Language::query`] has compiled.
-    compiled: AtomicUsize,
+    /// The text of `tags.scm`.
+    tags_scm: String,
+    /// The text of `likeness.toml`, if the language has one.
+    likeness_toml: Option<String>,
 }
 
 impl Language {
@@ -66,67 +63,34 @@ impl Language {
         &self.test_paths
     }
 
-    /// For tests of the generic machinery: this language with the given
-    /// `likeness.toml`. Panics, as loading does, if the text is not a valid one.
-    #[doc(hidden)]
-    pub fn with_likeness(mut self, likeness_toml: &str) -> Language {
-        self.likeness = parse_likeness(self.name, &self.grammar, likeness_toml);
-        self
+    /// The text of `tags.scm`, compiled when the language is made ready.
+    pub(crate) fn tags_scm(&self) -> &str {
+        &self.tags_scm
     }
 
-    /// What a literal is: the data of `likeness.toml`, empty when the language has none.
-    pub(crate) fn likeness(&self) -> &LikenessConfig {
-        &self.likeness
+    /// The text of `likeness.toml`, checked when the language is made ready.
+    pub(crate) fn likeness_toml(&self) -> Option<&str> {
+        self.likeness_toml.as_deref()
     }
 
-    /// The tree-sitter grammar.
-    pub(crate) fn grammar(&self) -> &tree_sitter::Language {
-        &self.grammar
-    }
-
-    /// Whether `query` compiles for this language's grammar; the error says why not.
-    pub fn check_query(&self, query: &str) -> Result<(), String> {
-        tree_sitter::Query::new(&self.grammar, query)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-
-    /// `query`, compiled for this language's grammar: once for the run, then the same
-    /// compiled query for every file and every call. A query that does not compile is a
-    /// bug of whoever wrote it, and a panic ([`Language::check_query`] tells beforehand).
-    pub(crate) fn query(&self, query: &str) -> Arc<tree_sitter::Query> {
-        let mut queries = self.queries.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((_, compiled)) = queries.iter().find(|(text, _)| text == query) {
-            return Arc::clone(compiled);
+    /// This language's data with another `likeness.toml`, registered nowhere.
+    pub(crate) fn with_likeness_toml(&self, likeness_toml: &str) -> Language {
+        Language {
+            name: self.name,
+            config: self.config.clone(),
+            files: self.files.clone(),
+            data: self.data,
+            deps: self.deps,
+            setup: self.setup,
+            setup_files: self.setup_files,
+            test_paths: self.test_paths.clone(),
+            tags_scm: self.tags_scm.clone(),
+            likeness_toml: Some(likeness_toml.to_string()),
         }
-        let compiled = tree_sitter::Query::new(&self.grammar, query)
-            .unwrap_or_else(|e| panic!("{}: query does not compile: {e}", self.name));
-        self.compiled.fetch_add(1, Ordering::Relaxed);
-        let compiled = Arc::new(compiled);
-        queries.push((query.to_string(), Arc::clone(&compiled)));
-        compiled
-    }
-
-    /// How many queries [`Language::query`] has compiled for this language so far: one
-    /// per text asked, however many files it is asked of.
-    #[doc(hidden)]
-    pub fn queries_compiled(&self) -> usize {
-        self.compiled.load(Ordering::Relaxed)
-    }
-
-    /// The compiled tags query.
-    pub(crate) fn tags(&self) -> &tree_sitter::Query {
-        &self.tags
-    }
-
-    /// The compiled `attach` entries of the config.
-    pub(crate) fn attach_rules(&self) -> &[AttachRule] {
-        &self.attach
     }
 }
 
 struct Entry {
-    grammar: fn() -> tree_sitter::Language,
     config_toml: &'static str,
     tags_scm: &'static str,
     deps_toml: Option<&'static str>,
@@ -140,7 +104,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "haskell",
         Entry {
-            grammar: || tree_sitter_haskell::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/haskell/language.toml"),
             tags_scm: include_str!("../../../../languages/haskell/tags.scm"),
             deps_toml: None,
@@ -153,7 +116,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "javascript",
         Entry {
-            grammar: || tree_sitter_javascript::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/javascript/language.toml"),
             tags_scm: include_str!("../../../../languages/javascript/tags.scm"),
             deps_toml: None,
@@ -168,7 +130,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "json",
         Entry {
-            grammar: || tree_sitter_json::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/json/language.toml"),
             tags_scm: include_str!("../../../../languages/json/tags.scm"),
             deps_toml: None,
@@ -183,7 +144,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "markdown",
         Entry {
-            grammar: || tree_sitter_md::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/markdown/language.toml"),
             tags_scm: include_str!("../../../../languages/markdown/tags.scm"),
             deps_toml: None,
@@ -196,7 +156,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "python",
         Entry {
-            grammar: || tree_sitter_python::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/python/language.toml"),
             tags_scm: include_str!("../../../../languages/python/tags.scm"),
             deps_toml: Some(include_str!("../../../../languages/python/deps.toml")),
@@ -218,7 +177,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "rust",
         Entry {
-            grammar: || tree_sitter_rust::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/rust/language.toml"),
             tags_scm: include_str!("../../../../languages/rust/tags.scm"),
             deps_toml: None,
@@ -231,7 +189,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "toml",
         Entry {
-            grammar: || tree_sitter_toml_ng::LANGUAGE.into(),
             config_toml: include_str!("../../../../languages/toml/language.toml"),
             tags_scm: include_str!("../../../../languages/toml/tags.scm"),
             deps_toml: None,
@@ -246,7 +203,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "tsx",
         Entry {
-            grammar: || tree_sitter_typescript::LANGUAGE_TSX.into(),
             config_toml: include_str!("../../../../languages/tsx/language.toml"),
             tags_scm: include_str!("../../../../languages/typescript/tags.scm"),
             deps_toml: None,
@@ -261,7 +217,6 @@ const ENTRIES: &[(&str, Entry)] = &[
     (
         "typescript",
         Entry {
-            grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             config_toml: include_str!("../../../../languages/typescript/language.toml"),
             tags_scm: include_str!("../../../../languages/typescript/tags.scm"),
             deps_toml: None,
@@ -286,30 +241,14 @@ struct Files<'a> {
     tests_toml: Option<&'a str>,
 }
 
-/// The `likeness.toml` of language `name`; panics if it is not valid or names a node
-/// kind the grammar does not have.
-fn parse_likeness(name: &str, grammar: &tree_sitter::Language, text: &str) -> LikenessConfig {
-    let likeness: LikenessConfig =
-        toml::from_str(text).unwrap_or_else(|e| panic!("languages/{name}/likeness.toml: {e}"));
-    for literal in &likeness.literals {
-        for kind in std::iter::once(&literal.node).chain(&literal.keep) {
-            let known = grammar.id_for_node_kind(kind, true) != 0
-                || grammar.id_for_node_kind(kind, false) != 0;
-            assert!(
-                known,
-                "languages/{name}/likeness.toml: literals: the grammar has no node kind {kind:?}"
-            );
-        }
-    }
-    likeness
-}
-
 /// The `tests.toml` of language `name`; panics if it is not valid.
 fn parse_tests(name: &str, text: &str) -> TestsConfig {
     toml::from_str(text).unwrap_or_else(|e| panic!("languages/{name}/tests.toml: {e}"))
 }
 
-fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> Language {
+/// The data of language `name`, from its files; panics, naming the file, if one is not
+/// valid. What needs the grammar is checked when the language is made ready.
+fn build(name: &'static str, files: Files) -> Language {
     let Files {
         config_toml,
         tags_scm,
@@ -325,10 +264,6 @@ fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> La
         config.name, name,
         "languages/{name}/language.toml: name does not match its registry entry"
     );
-    let tags = tree_sitter::Query::new(&grammar, tags_scm)
-        .unwrap_or_else(|e| panic!("languages/{name}/tags.scm: {e}"));
-    check_config(name, &grammar, &tags, &config);
-    let attach = attach::compile(name, &grammar, &config);
     let mut files = GlobSetBuilder::new();
     for pattern in &config.files {
         let glob = Glob::new(pattern)
@@ -338,9 +273,6 @@ fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> La
     let files = files
         .build()
         .unwrap_or_else(|e| panic!("languages/{name}/language.toml: files: {e}"));
-    let likeness = likeness_toml
-        .map(|text| parse_likeness(name, &grammar, text))
-        .unwrap_or_default();
     let test_paths = tests_toml
         .map(|text| parse_tests(name, text).paths)
         .unwrap_or_default();
@@ -352,18 +284,14 @@ fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> La
     Language {
         name,
         config,
-        grammar,
-        tags,
         files,
-        attach,
         data: data.finalize().into(),
         deps,
         setup,
         setup_files,
-        likeness,
         test_paths,
-        queries: Mutex::new(Vec::new()),
-        compiled: AtomicUsize::new(0),
+        tags_scm: tags_scm.to_string(),
+        likeness_toml: likeness_toml.map(str::to_string),
     }
 }
 
@@ -373,21 +301,18 @@ fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> La
 pub(crate) const TEST_GRAMMAR: &str = "python";
 
 /// A language that is not registered, for tests of the generic machinery, in this
-/// crate and in the others: the grammar of the registered language `grammar_of` with
-/// its own config and tags query, and no `likeness.toml` or `tests.toml` (see
-/// [`Language::with_likeness`]). Nothing finds it by name or by path; a test hands it
-/// to the functions that take a language.
+/// crate and in the others, made ready at once: the grammar of `grammar_of` with its own
+/// config and tags query, and no `likeness.toml` or `tests.toml` (see
+/// [`Ready::with_likeness`]). Nothing finds it by name or by path; a test hands it to
+/// the functions that take a language. Panics, as making a language ready does, if a
+/// file is not valid.
 #[doc(hidden)]
 pub fn for_test(
     name: &'static str,
-    grammar_of: &str,
+    grammar_of: &Ready,
     config_toml: &str,
     tags_scm: &str,
-) -> Language {
-    let grammar = by_name(grammar_of)
-        .unwrap_or_else(|| panic!("no registered language {grammar_of}"))
-        .grammar()
-        .clone();
+) -> Ready {
     let files = Files {
         config_toml,
         tags_scm,
@@ -397,10 +322,10 @@ pub fn for_test(
         likeness_toml: None,
         tests_toml: None,
     };
-    build(name, grammar, files)
+    Ready::unregistered(build(name, files), grammar_of.grammar().clone())
 }
 
-/// All languages, sorted by name.
+/// All languages' data, sorted by name. No grammar is asked for.
 pub fn all() -> &'static [Language] {
     static ALL: OnceLock<Vec<Language>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -416,7 +341,7 @@ pub fn all() -> &'static [Language] {
                     likeness_toml: e.likeness_toml,
                     tests_toml: e.tests_toml,
                 };
-                build(n, (e.grammar)(), files)
+                build(n, files)
             })
             .collect();
         languages.sort_by_key(|l| l.name);
@@ -441,6 +366,7 @@ pub fn for_path(path: &str) -> Option<&'static Language> {
 #[cfg(test)]
 mod tests {
     use super::{TEST_GRAMMAR, all, for_test};
+    use crate::adapters::testing;
 
     const TAGS: &str = "(function_definition name: (identifier) @name) @definition.function";
 
@@ -458,29 +384,25 @@ mod tests {
     /// tags query.
     #[test]
     fn the_data_fingerprint_covers_both_files() {
-        let lang =
-            |ignore: &str, tags: &str| for_test("synthetic", TEST_GRAMMAR, &config(ignore), tags);
-        let base = lang("[]", TAGS).data_fingerprint();
-        assert_eq!(base, lang("[]", TAGS).data_fingerprint());
-        assert_ne!(base, lang("[\"vendor\"]", TAGS).data_fingerprint());
+        let grammar = testing::ready(TEST_GRAMMAR);
+        let lang = |ignore: &str, tags: &str| for_test("synthetic", grammar, &config(ignore), tags);
+        let base = lang("[]", TAGS).language().data_fingerprint();
+        assert_eq!(base, lang("[]", TAGS).language().data_fingerprint());
+        assert_ne!(
+            base,
+            lang("[\"vendor\"]", TAGS).language().data_fingerprint()
+        );
         let commented = format!("; a comment\n{TAGS}");
-        assert_ne!(base, lang("[]", &commented).data_fingerprint());
+        assert_ne!(base, lang("[]", &commented).language().data_fingerprint());
         // A byte moved from one file's end to the other's start is another fingerprint.
         let (a, b) = (
-            for_test(
-                "synthetic",
-                TEST_GRAMMAR,
-                &format!("{}\n", config("[]")),
-                TAGS,
-            ),
-            for_test(
-                "synthetic",
-                TEST_GRAMMAR,
-                &config("[]"),
-                &format!("\n{TAGS}"),
-            ),
+            for_test("synthetic", grammar, &format!("{}\n", config("[]")), TAGS),
+            for_test("synthetic", grammar, &config("[]"), &format!("\n{TAGS}")),
         );
-        assert_ne!(a.data_fingerprint(), b.data_fingerprint());
+        assert_ne!(
+            a.language().data_fingerprint(),
+            b.language().data_fingerprint()
+        );
         // The registered languages differ from each other.
         let registered: Vec<[u8; 32]> = all().iter().map(|l| l.data_fingerprint()).collect();
         assert_ne!(registered[0], registered[1]);

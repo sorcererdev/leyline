@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use assert_cmd::Command;
 use common::{
     History, NO_INDEXER, PY_FIRST, PY_GONE, PY_KEEP, PY_NEW, PY_SECOND, RS_ONE, RS_THREE, RS_TWO,
     Reply, Watching, after_progress, history, run_in, run_in_within, watch, watch_with,
@@ -324,6 +323,8 @@ fn the_events_say_the_state_at_once() {
     let h = edited();
     let w = watch(&h, &[]);
     w.settled(0);
+    // So that no reading the first one owes changes the state between the two looks.
+    w.at_rest();
     let (head, message) = w.first_event();
     assert_eq!(head.status, 200);
     assert_eq!(head.header("Content-Type"), Some("text/event-stream"));
@@ -355,14 +356,22 @@ fn a_first_answer_that_cannot_be_made_is_said() {
     let state = w.until("a failure", |s| s["state"] == "failed");
     let printed = run_in(&h.store(), &h.r, &["city", "--code-limit", "1"], 1);
     let said = after_progress(&printed);
-    assert_eq!(state["error"], said.strip_suffix('\n').unwrap());
-    assert!(state["number"].is_null(), "{state}");
-    assert!(state["made"].is_null(), "{state}");
-    let answer = w.get(&w.with_token("/answer"), &[]);
-    assert_eq!(answer.status, 404);
-    assert!(answer.body.is_empty());
-    // Still running: it answers again.
-    assert_eq!(w.state()["state"], "failed");
+    let said = said.strip_suffix('\n').unwrap();
+    let no_answer = |state: &Value| {
+        assert_eq!(state["error"], said, "{state}");
+        assert!(state["number"].is_null(), "{state}");
+        assert!(state["made"].is_null(), "{state}");
+        let answer = w.get(&w.with_token("/answer"), &[]);
+        assert_eq!(answer.status, 404);
+        assert!(answer.body.is_empty());
+    };
+    no_answer(&state);
+    // Still running: it answers again. Where the first reading watched directories of
+    // its own, it owes one more, which fails as the first did; the state is `failed`
+    // once that has come and gone ([`Watching::at_rest`]).
+    let state = w.at_rest();
+    assert_eq!(state["state"], "failed", "{state}");
+    no_answer(&state);
 }
 
 /// A `PATH` that matches no file is not refused at the start: the address is printed,
@@ -411,8 +420,7 @@ fn outside_a_repository_it_fails_as_city_does() {
     let dir = tempfile::tempdir().unwrap();
     let home = common::empty_home();
     let run = |args: &[&str]| {
-        let out = Command::cargo_bin("leyline")
-            .unwrap()
+        let out = crate::common::leyline_command()
             .env("LEYLINE_HOME", home.path())
             .timeout(QUICK)
             .arg("-C")
@@ -446,8 +454,7 @@ fn an_interrupt_ends_it() {
 /// expecting success: stdout.
 fn city_at(dir: &Path, store: &Path, args: &[&str]) -> String {
     let home = common::empty_home();
-    let out = Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home.path())
         .timeout(QUICK)
@@ -484,6 +491,17 @@ fn settled_as_command_at(
     let printed = city_at(dir, store, args);
     assert_eq!(served, printed, "answer {number}");
     (number, served)
+}
+
+/// The command at rest ([`Watching::at_rest`]) after answer `n`, before the action a
+/// test is about: the number of the current answer, which is `n` or later, the state
+/// `following`.
+fn rested(w: &Watching, n: u64) -> u64 {
+    let state = w.at_rest();
+    assert_eq!(state["state"], "following", "{state}");
+    let number = state["number"].as_u64().unwrap_or(0);
+    assert!(number >= n, "{state}");
+    number
 }
 
 fn json_of(text: &str) -> Value {
@@ -635,6 +653,7 @@ fn writes_where_the_engine_does_not_look_give_no_answer() {
         }
     }
     let (n, _) = settled_as_command(&h, &w, n, &[]);
+    let n = rested(&w, n);
     for i in 0..200 {
         h.write(&format!("build/more{i}.py"), format!("y = {i}\n"));
     }
@@ -722,6 +741,7 @@ fn staging_is_not_a_change() {
     let (n, _) = settled_as_command(&h, &w, 0, &[]);
     h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
     let (n, _) = settled_as_command(&h, &w, n, &[]);
+    let n = rested(&w, n);
     h.r.git(&["add", "tests/t.py"]);
     w.stays(n);
 }
@@ -741,6 +761,7 @@ fn streams_come_and_go() {
     let h = history();
     let w = watch(&h, &[]);
     let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    let n = rested(&w, n);
     for _ in 0..20 {
         drop(w.events());
     }
@@ -762,9 +783,22 @@ fn streams_come_and_go() {
     );
 }
 
-/// The store in the working folder: its files, written by the answers and by `city
-/// --json` run on the same store, are dropped. Were they heard, a reading would follow
-/// them, and the stream would say it within the second.
+/// The store in the working folder: its files, written by an answer of the command
+/// itself and by `city --json` run on the same store, are dropped. Were they heard, a
+/// reading would follow them, and the stream would say it within the second.
+///
+/// The store's directory, `data`, is made by the first answer, after its walk: the
+/// reading that first walks it owes one more ([`Watching::at_rest`]), which may follow
+/// the second answer. So the command is first at rest; then two things are checked, each
+/// the only thing that can make the stream say anything in the second watched:
+///
+/// - an answer's own writes. A file is edited and the answer it brings, which writes the
+///   store, is watched for a second at once, with nothing run between. After a rest
+///   nothing is owed: no directory is new to the watch, and no reading is running when
+///   the edit lands. Were the answer's own writes heard, the reading they bring would say
+///   `working` within that second.
+/// - another command's writes: `city --json` opens and closes the store, and nothing
+///   follows.
 #[test]
 fn the_engine_s_own_writes_give_no_answer() {
     let h = history();
@@ -774,7 +808,14 @@ fn the_engine_s_own_writes_give_no_answer() {
     // A second answer, the store open and closed again in its directory.
     h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
     let (n, _) = settled_as_command_at(h.r.path(), &store, &w, n, &[]);
-    w.stays(n);
+    let n = rested(&w, n);
+    // An answer, and its own writes to the store: nothing follows.
+    h.write("tests/t.py", PY_KEEP);
+    w.settled(n);
+    w.stays(n + 1);
+    // The store opened and closed again by another command: nothing follows.
+    city_at(h.r.path(), &store, &[]);
+    w.stays(n + 1);
 }
 
 /// How long the program that saves a file holds it open after writing it, tied to the
@@ -1162,6 +1203,13 @@ fn a_closed_stderr_ends_no_answer() {
         }
     };
     failed(&mut events);
+    // At rest, so that the failure awaited next is the edit's and not that of a reading
+    // the first one owes ([`Watching::at_rest`]); on a stream opened then.
+    let state = w.at_rest();
+    assert_eq!(state["state"], "failed", "{state}");
+    let mut events = w.events();
+    let first = json_of(&events.next_message());
+    assert_eq!(first["state"], "failed", "{first}");
     // Another answer that fails, its message written to the closed stderr.
     h.write("src/other.py", PY_NEW);
     failed(&mut events);
@@ -1267,7 +1315,7 @@ mod reach {
     use sorcerer_leyline_platform::testing::{cannot_here, is_running};
     use sorcerer_leyline_testkit::StandIn;
 
-    use super::{city_at, common, json_of};
+    use super::{city_at, common, json_of, rested};
     use common::{
         History, Interrupting, Watching, after_progress, run_in_env, watch_env, watch_with,
     };
@@ -1697,7 +1745,11 @@ mod reach {
         h.write("b.py", B_EDITED);
         let state = w.settled(n);
         assert_eq!(state["reach"], "in", "{state}");
-        let (n, served) = w.answer();
+        let (n, _) = w.answer();
+        // At rest before the store and the dependency file are opened and closed by
+        // another command ([`Watching::at_rest`]).
+        let n = rested(&w, n);
+        let (_, served) = w.answer();
         let printed = run_in_env(
             &store,
             &h.r,

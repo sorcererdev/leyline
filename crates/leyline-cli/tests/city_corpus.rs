@@ -53,7 +53,7 @@ fn run(
     threads: Option<u32>,
     indexer: Option<&std::ffi::OsStr>,
 ) -> Ran {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
+    let mut cmd = crate::common::leyline_program();
     cmd.env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)

@@ -51,6 +51,7 @@ impl Failure {
         match e {
             Error::History(e) => Failure::error(e),
             Error::Store(e) => Failure::error(e),
+            Error::NoGrammar(e) => Failure::error(e),
             Error::NotOne { target, found } => not_one(target, found),
             Error::PathOutside { path } => Failure::error(path_outside(path)),
             Error::WorktreeRefused => Failure::error(WORKTREE_REFUSED),
@@ -364,7 +365,9 @@ fn not_gathered(failed: &GatherError, budget_seconds: f64) -> Failure {
             path: path.clone(),
             seconds: budget_seconds,
         }),
-        failed @ GatherError::Differs { .. } => Failure::error(failed),
+        failed @ (GatherError::Differs { .. } | GatherError::NoGrammar(_)) => {
+            Failure::error(failed)
+        }
     }
 }
 
@@ -765,6 +768,54 @@ mod tests {
     fn said(e: Error) -> (String, u8) {
         let failure = Failure::from(e);
         (failure.message, failure.code)
+    }
+
+    /// A grammar that cannot be had, as the port says why.
+    fn no_grammar() -> sorcerer_leyline_lang::NoGrammar {
+        sorcerer_leyline_lang::NoGrammar {
+            language: "synthetic",
+            why: "it could not be fetched".to_string(),
+        }
+    }
+
+    /// The words every arm that carries a grammar that cannot be had says, with code 1.
+    fn no_grammar_said() -> (String, u8) {
+        (
+            "leyline: the synthetic grammar could not be had: it could not be fetched".to_string(),
+            1,
+        )
+    }
+
+    /// The command line's own: a file of the language was to be parsed.
+    #[test]
+    fn a_grammar_that_cannot_be_had_says_which_and_why_with_code_1() {
+        assert_eq!(said(Error::NoGrammar(no_grammar())), no_grammar_said());
+    }
+
+    /// The history's: a commit or the folder was being indexed.
+    #[test]
+    fn a_grammar_the_history_cannot_have_is_said_the_same_with_code_1() {
+        let e = Error::History(HistoryError::NoGrammar(no_grammar()));
+        assert_eq!(said(e), no_grammar_said());
+    }
+
+    /// `dupes`': a revision's definitions were being gathered. The file budget is not
+    /// named.
+    #[test]
+    fn a_grammar_dupes_cannot_have_is_said_the_same_with_code_1() {
+        let e = Error::Gather {
+            failed: GatherError::NoGrammar(no_grammar()),
+            budget_seconds: 2.0,
+        };
+        assert_eq!(said(e), no_grammar_said());
+    }
+
+    /// The same words as a store that cannot be opened: `leyline: ` and the reason.
+    #[test]
+    fn a_grammar_that_cannot_be_had_is_said_as_a_store_that_cannot_be_opened() {
+        let store = said(Error::Store(StoreError::Foreign("s.db".to_string())));
+        assert_eq!(store.1, no_grammar_said().1);
+        assert!(store.0.starts_with("leyline: "), "{}", store.0);
     }
 
     /// `show::not_one` built this before: no `leyline: `, code 2.

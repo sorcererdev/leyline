@@ -1604,8 +1604,7 @@ fn assert_origin_guessed_step_is_the_remainder() {
 /// Runs the binary in `dir` with the store `store`, expecting success.
 fn run_at(dir: &std::path::Path, store: &std::path::Path, args: &[&str]) -> String {
     let home = common::empty_home();
-    let out = assert_cmd::Command::cargo_bin("leyline")
-        .unwrap()
+    let out = crate::common::leyline_command()
         .env("LEYLINE_HOME", home.path())
         .env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
         .arg("-C")

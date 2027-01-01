@@ -18,6 +18,7 @@ use sorcerer_leyline_deps::{
 };
 use sorcerer_leyline_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use sorcerer_leyline_lang::Renames;
+use sorcerer_leyline_lang::adapters::testing::grammars;
 use sorcerer_leyline_platform::{paths, testing};
 use sorcerer_leyline_store::{DepsKey, DepsStore, Oid, SqliteDepsStore, StoreError};
 use sorcerer_leyline_testkit::{StandIn, TestRepo, fake_indexer, helper_program};
@@ -204,6 +205,7 @@ impl Setup {
             &self.git_repo(),
             &mut self.open(),
             self.dir(),
+            grammars(),
             commit,
             python(),
             options,
@@ -278,6 +280,7 @@ fn deps_with(
         &Repo::discover(repo).unwrap(),
         &mut deps,
         dir,
+        grammars(),
         commit,
         python(),
         options,
@@ -453,6 +456,7 @@ fn the_export_and_scratch_are_siblings_and_are_removed() {
         &s.git_repo(),
         &mut s.open(),
         s.dir(),
+        grammars(),
         &commit,
         python(),
         &Options::default(),
@@ -818,6 +822,7 @@ fn a_language_without_a_config_has_none() {
         &s.git_repo(),
         &mut s.open(),
         s.dir(),
+        grammars(),
         &commit,
         haskell,
         &Options::default(),
@@ -988,6 +993,7 @@ fn a_dependency_file_that_cannot_be_written_is_unavailable_not_an_error() {
         &s.git_repo(),
         &mut Unwritable(s.open()),
         s.dir(),
+        grammars(),
         &commit,
         python(),
         &Options::default(),
@@ -1034,6 +1040,7 @@ fn on_run_is_called_once_just_before_a_run_and_never_for_a_hit() {
             &s.git_repo(),
             &mut s.open(),
             s.dir(),
+            grammars(),
             commit,
             python(),
             &Options::default(),
@@ -1631,6 +1638,7 @@ fn a_failure_that_cannot_be_remembered_is_unavailable_for_the_store() {
         &s.git_repo(),
         &mut Unwritable(s.open()),
         s.dir(),
+        grammars(),
         &commit,
         python(),
         &Options::default(),
@@ -2056,6 +2064,7 @@ fn places_in<D: DepsStore>(
         &s.git_repo(),
         deps,
         s.dir(),
+        grammars(),
         commit,
         python(),
         options,
@@ -2350,6 +2359,7 @@ fn edited_tree_with(
     edited_tree(
         &s.git_repo(),
         s.dir(),
+        grammars(),
         commit,
         python(),
         &Options::default(),

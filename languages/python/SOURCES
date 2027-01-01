@@ -1,9 +1,16 @@
 tags.scm, LICENSE-nvim-treesitter, LICENSE-tree-sitter-python
-  copied unchanged from Olifant, library/queries/python/, at commit
-  ea15e113f825e8219918bd155ea30e1372ee0e2f
+  copied from Olifant, library/queries/python/, at commit
+  ea15e113f825e8219918bd155ea30e1372ee0e2f. Olifant's SOURCES there says its
+  tags.scm is tree-sitter-python's queries/tags.scm at revision
+  293fdc02038ee2bf0e2e206711b69c90ac0d413f, unchanged, under the MIT licence
+  in LICENSE-tree-sitter-python. One pattern has changed here since: the
+  constant's, which no longer needs its statement to be a child of the module.
+  Olifant ships LICENSE-nvim-treesitter for its textobjects.scm, which is not
+  copied here. The licence file is kept; whether it can go is undecided.
 
 Grammar: tree-sitter-python 0.25.0, revision 293fdc02038ee2bf0e2e206711b69c90ac0d413f
-Crate used: tree-sitter-python 0.25.0 with tree-sitter 0.27 (loads without pinning)
+Loaded from: sorcerer-core 0.17.1, at run time, at the core's pin for this language,
+  which is the revision above. No grammar is compiled into Leyline.
 
 Known formatter differences (ruff 0.15.4) that the rules leave, because removing them
 would risk hashing two definitions that could behave differently the same:
