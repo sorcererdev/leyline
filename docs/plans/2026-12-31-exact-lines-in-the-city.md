@@ -493,8 +493,7 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   `crates/leyline-city/src/domain/layout.rs`,
   `crates/leyline-city/tests/common/inputs.rs` and
   `crates/leyline-city/tests/page_script.rs` (each writes a `User` in full)
-- Test: `crates/leyline-deps/tests/{back.rs,through.rs}`,
-  `crates/leyline-cli/tests/folder_reach.rs`
+- Test: `crates/leyline-deps/tests/{back.rs,through.rs}`
 
 **Interfaces:**
 - Produces:
@@ -538,14 +537,9 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   // a module that uses c is under c with through c, and nothing is reached through it
   ```
 
-  and in `crates/leyline-cli/tests/folder_reach.rs`:
-
-  ```rust
-  #[test] fn the_one_before_a_renamed_definition_has_its_new_address()
-  // HEAD: top uses m1 uses c. The folder changes c's body and renames m1 to m9, top
-  // calling m9(): top is under c.py:c, reached through "c.py:m9". (A user that does
-  // not follow a rename is in cannot_speak_for and under no cause.)
-  ```
+  The folder's address of the definition before is tested in Task 6, through
+  `city --deps --json`: no command writes `through` before Task 5, and the tests of
+  the command-line crate run the program.
 
 - [ ] **Step 2: Run them:** they fail on the missing fields.
 - [ ] **Step 3: Implement** the rule beside each walk, without changing what
@@ -705,6 +699,12 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   #[test] fn the_reach_names_the_one_before()
   // the tree "Chains": reach.causes[0].through == ["c.py:c","c.py:c","c.py:q","c.py:c","c.py:m1"]
   // for definitions m1, m2, p, q, top
+  #[test] fn the_one_before_a_renamed_definition_has_its_new_address()
+  // at the working folder (`city --deps --json` with no revision). HEAD: top uses m1
+  // uses c. The folder changes c's body and renames m1 to m9, top calling m9(): top is
+  // under c.py:c, reached through "c.py:m9". (A user that does not follow a rename is
+  // in cannot_speak_for and under no cause.) The folder has no `lines` yet: this test
+  // reads `reach` only.
   ```
 
 - [ ] **Step 2: Run them:** they fail on `lines`.
@@ -934,7 +934,9 @@ Before Task 1 the plan was read against the code of `2f48ad2` by a fresh reader,
 - **Task 5.** `Line` and `Lines` stay off the crate's root; the command-line crate's
   `Input` gets `lines: None`; the order of keys is held by the two tests that exist.
 - **Task 6.** The later commit's table is asked language by language, and a language
-  whose table cannot be had gives no lines instead of failing the command.
+  whose table cannot be had gives no lines instead of failing the command. It also has
+  the test of the folder's address of the definition before, which Task 4 could not
+  hold: no command writes `through` until Task 5 (found by Task 4's builder).
 - **Task 9 and Task 10.** How the CI step gets its tools; where the new paragraph of
   `SOURCES` may go.
 
