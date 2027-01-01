@@ -22,9 +22,9 @@ JavaScript in the page, `node` for the page's tests. No new crate from crates.io
 
 ## What is there today
 
-At `exact-lines` `2716281`, whose code is that of `main` `7bc5dd7`. Part 4 of the
-monorepo work (branch `languages`) is not in it and changes some of what is named
-here: see "For the one who runs the build".
+At `exact-lines` `2f48ad2`, the merge of `main` `3b1dc21`: part 4, stage A, of the
+monorepo work is in it. Every task's Files and Interfaces were read against this code
+on 1 January 2027 and corrected: see "Corrected against the merged code" at the end.
 
 - **The table of names.** `Places` (`crates/leyline-deps/src/domain/places.rs`) holds
   every name of a tree as a `PlacedName`: the definition it is written in (`def`), its
@@ -43,7 +43,9 @@ here: see "For the one who runs the build".
   `places.defs[member].implied` and its container is among that name's definitions:
   the rule `uses` applies in `lists.rs`.
 - **Kinds.** There are none. `deps.toml` has a `bases` query, which only `rename` runs
-  (`bases_of` and `Base`, `crates/leyline-cli/src/domain/rename/family.rs`). Nothing
+  (`bases_of` and `Base`, `crates/leyline-cli/src/domain/rename/family.rs`);
+  `check_queries` compiles it, and `exports`, when a language is first parsed, and
+  checks no capture of either. Nothing
   says what a call calls. A parsed file gives ranges for a query through
   `ParsedFile::captures(query, captures)`.
 - **`deps.toml` is part of the key of a stored index.** One byte changed there runs the
@@ -60,9 +62,8 @@ here: see "For the one who runs the build".
   file, ignores a description whose `version` is not 1, and draws lines only for moves
   (`drawJoin`). Its levels are `blocks` (from 0), `buildings` (from 3), `file names`
   (from 8) and `definition names` (from 16).
-- **The suite** on the development machine: 2,513 passed, 0 failed, 66 ignored. The
-  count that a task's report is held to is the one measured at the base the build
-  starts from.
+- **The suite** on the development machine, at the base `2f48ad2`: 2,787 passed, 0
+  failed, 74 ignored. That is the count a task's report is held to.
 
 ## Global constraints
 
@@ -86,7 +87,9 @@ here: see "For the one who runs the build".
   index.
 - **No node kind and no language name in a source file of the engine.** What a call
   calls and what a base names are queries in the language's data. A language with no
-  such data still gets `import` and `other`.
+  such data still gets `import` and `other`. The one file under `crates/*/src` that
+  may name a language is `crates/leyline-lang/src/domain/registry.rs`; no comment
+  elsewhere names one either.
 - **The layers.** `domain` uses nothing else of its crate and reaches no file, process,
   environment, network, clock or terminal; `ports` uses `domain`; `usecases` uses
   `domain` and `ports`; `adapters` uses anything but `cli`. An inner layer of one crate
@@ -97,7 +100,9 @@ here: see "For the one who runs the build".
 - **Existing tests.** A test that exists is changed only where a struct this plan
   extends is written out in full and needs the new field, or where a function this
   plan gives a new argument is called. Its assertions stay. Each such change is named
-  in the task's report.
+  in the task's report. Two tasks name an expectation that must gain what this plan
+  adds, and that is the whole of the change there: Task 4 (the expected `Back` and
+  `Affected` values gain `through`) and Task 5 (two lists of keys gain `lines`).
 - The gates hold at every commit: `cargo fmt --all --check`;
   `cargo clippy --offline --workspace --all-targets -- -D warnings`;
   `scripts/check-language-neutral.sh`; `scripts/check-mod-rs.sh`;
@@ -106,10 +111,14 @@ here: see "For the one who runs the build".
   `LEYLINE_REQUIRE_TOOLS=1 cargo test --offline --workspace --no-fail-fast`.
 - **A run counts only if it compiled the change.** Before a run whose count goes in a
   report:
-  `cargo clean --offline -p sorcerer-leyline -p sorcerer-leyline-city -p sorcerer-leyline-history -p sorcerer-leyline-deps -p sorcerer-leyline-store -p sorcerer-leyline-lang -p sorcerer-leyline-dupes -p sorcerer-leyline-testkit -p sorcerer-leyline-platform`,
+  `cargo clean --offline -p sorcerer-leyline -p sorcerer-leyline-city -p sorcerer-leyline-history -p sorcerer-leyline-deps -p sorcerer-leyline-store -p sorcerer-leyline-lang -p sorcerer-leyline-dupes -p sorcerer-leyline-testkit -p sorcerer-leyline-platform -p sorcerer-leyline-record`,
   and the run's output shows `Compiling sorcerer-leyline`.
 - Cargo runs with `CARGO_TARGET_DIR=<the main checkout>/target`, never into the
-  worktree's own `target/`.
+  worktree's own `target/`, and with
+  `LEYLINE_GRAMMARS=<the main checkout>/target/test-grammars`, an absolute path, on
+  every cargo run and every run of the program. The value in `.cargo/config.toml` is
+  relative to the worktree, where that folder is not. `LEYLINE_GRAMMARS` is never
+  unset or empty: a run without it would fetch from the network.
 - A builder runs no installer, no `npm`, no `npx`, never `leyline setup`, nothing on the
   network, and never the real indexer. A builder never pushes and never uses
   `git stash`, `git reset`, `git clean`, `git rebase`, `git revert`, `git restore` or a
@@ -139,30 +148,24 @@ its test in the task named.
 
 - The branch is `exact-lines`, in the worktree `target/wt-lines` of the main checkout.
   It may not be pushed without the owner's word.
-- **The build starts after part 4, stage A, is on `main`** and `exact-lines` has
-  taken `main` in by a merge. Cargo is not run here while another build is running
-  cargo in the shared target folder, and the two builds share it.
-- **Part 4 changes what Task 1 stands on.** Read on its branch at `e377c78`, after
-  five of its seven tasks: a language's data is apart from a language made ready to
-  parse, and `registry.rs` is rewritten; the queries of `deps.toml` are checked for
-  the grammar by `check_queries` when a language is first parsed, and
-  `crates/leyline-deps/tests/deps_queries.rs` checks every language's; in the deps
-  crate `domain/config.rs`, `usecases/deps_of_tree/places.rs`, `adapters/testing.rs`
-  and `tests/common/trees.rs` are changed, and so is `ci.yml`. No file of a `domain/`
-  folder that Tasks 2 to 4 change is touched, nor `graph.rs` or `places.rs`. Task 1
-  is written for the code after that merge. Before Task 1 is dispatched, the one who
-  runs the build reads the merged code against each task's Files and Interfaces and
-  corrects any name that moved.
+- **Part 4, stage A, is on `main`** since 1 January 2027, and `exact-lines` took
+  `main` in by the merge `2f48ad2`. Cargo is not run here while another build is
+  running cargo in the shared target folder.
+- **The tasks were read against the merged code** on 1 January 2027, and what had
+  moved is corrected in them: see "Corrected against the merged code" at the end.
 - **Before Task 1,** from a release program built at the branch's base:
   `scripts/record-answers.sh PROGRAM <the main checkout>/target/corpora
   <the main checkout>/target/recordings/lines-ref --with-indexer`, with the pinned
   indexer on `PATH`. Then, on a quiet machine with the load read before and after,
   three times each: `city A B --deps --json` between two tags of httpx and of Django,
-  for the time and the bytes; and a refresh of the live city on Django after a save.
+  for the time and the bytes; and a refresh of the live city on Django after a save,
+  with `--deps`, since without it there are no lines to cost anything.
 - **After Task 6, a checkpoint.** With a release program of that commit: the same
   timings and bytes. If Django's description is more than twice its size before, or
   `city --deps` or the refresh is more than a tenth slower on a repeat, the build stops
   and the figures go to the owner. The design's second file is not built by this plan.
+  The refresh is timed again after Task 7, where the folder first has lines, and held
+  to the same tenth.
 - **After Task 10:** the recording again into a new folder; `diff -r` against
   `lines-ref` leaving out the `city` answers and `pages/` prints nothing; the `city`
   answers without `--deps` differ only by `"lines": null`. Then the timings a third
@@ -211,6 +214,11 @@ def make():
 | `g` in `g()` | nothing | `call`, not followed |
 | `Base` in `Base()` | `a.py:Base` | `call` |
 
+The fixture says so name by name: `a` in line 1 by `.module(At("b.py", "a", 1), "a")`,
+each `Base` and each `f` of `b.py` by `.refer(At("b.py", NAME, n), ADDRESS)` in source
+order, `g` by nothing. The two `self` are locals, `.local(At("a.py", "self", 1), 1)` and
+`.local(At("b.py", "self", 1), 1)`: unmarked, each would be a name not followed.
+
 **Areas.** The same two files as `pkg/a.py` and `app/b.py`, with line 1 of the second
 `from pkg.a import Base, f`.
 
@@ -246,13 +254,19 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 **Files:**
 - Create: `languages/python/calls.scm`, `crates/leyline-deps/src/domain/bases.rs`,
   `crates/leyline-deps/src/domain/kinds.rs`, `crates/leyline-deps/tests/kinds.rs`
-- Modify: `crates/leyline-lang/src/domain/registry.rs` and the language's type beside
-  it, `crates/leyline-deps/src/domain/{graph.rs,places.rs,config.rs,mod.rs}`,
+- Modify: `crates/leyline-lang/src/domain/registry.rs` (a field
+  `calls: Option<&'static str>` on `Language`, `Entry` and `Files`, set by `build`,
+  `None` in `for_test`, copied by `with_likeness_toml`; the one entry that has the file
+  names it by `include_str!`, every other entry `None`),
+  `crates/leyline-lang/src/domain/ready.rs` (the capture check below),
+  `crates/leyline-deps/src/domain/{graph.rs,places.rs,config.rs,mod.rs}`,
   `crates/leyline-deps/src/lib.rs`,
   `crates/leyline-deps/src/usecases/deps_of_tree/places.rs`,
-  `crates/leyline-deps/tests/common/python_data.rs`,
-  `crates/leyline-deps/tests/deps_queries.rs`,
-  `crates/leyline-cli/src/domain/rename/{family.rs,edits.rs}`
+  `crates/leyline-deps/tests/common/{python_data.rs,trees.rs}`,
+  `crates/leyline-deps/tests/{deps_queries.rs,tree.rs}`,
+  `crates/leyline-cli/src/domain/rename/{family.rs,edits.rs}`,
+  `crates/leyline-cli/src/domain/questions/lists.rs` (its unit test writes a
+  `PlacedName` in full)
 
 **Interfaces:**
 - Produces:
@@ -267,22 +281,39 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
     It reaches the engine as `deps.toml` does: built in from the registry as an
     optional text on the language, `Language::calls_scm() -> Option<&'static str>`.
     It is no part of `Language::data_fingerprint`, so no hash and no identity moves.
-    It is checked for the language's grammar where `exports` and `bases` are
-    (`check_queries`), a query without the capture `callee` failing the same way, and
-    `tests/deps_queries.rs` counts it.
+    It is checked for the language's grammar where `exports` and `bases` are:
+    `check_queries` also compiles `calls_scm()` when the language has one, and panics
+    with `languages/<name>/calls.scm: …` when it does not compile or has no capture
+    `callee`. Nothing checks a capture today and the deps crate has no tree-sitter of
+    its own, so the capture is checked through a new method of `Ready`
+    (`crates/leyline-lang/src/domain/ready.rs`) that compiles a query and says which
+    captures it has; `exports` and `bases` keep today's check. `check_queries_of`
+    takes the calls text as a new argument, and its unit test in `config.rs` passes
+    it. `tests/deps_queries.rs` counts the new query.
   - `domain::bases::{Base, bases_of}`, moved as they are from the command-line crate's
-    `rename/family.rs`, made `pub`; `rename` uses them from here.
+    `rename/family.rs`, made `pub` with `pub` fields; `rename` uses them from here by
+    the layer's path. They have no tests of their own: the tests of `rename` cover
+    them.
   - `pub enum Kind { Import, Call, Inherits, Other }` in `domain/kinds.rs`, ordered as
     written.
   - `Rules` gains `pub calls: Option<&'a str>` and `pub bases: Option<&'a str>`.
+    `DepsConfig::rules()` sets `bases` from the parsed `deps.toml` and `calls: None`;
+    the one place a table is derived (`places_at`,
+    `usecases/deps_of_tree/places.rs`) passes
+    `Rules { calls: language.calls_scm(), ..keyed.config.rules() }`; `build` in
+    `graph.rs`, which takes `Rules` apart field by field, names the two and uses
+    neither; the tests' `rules()` sets both from the language's data.
   - `pub fn kinds_of(file: &ParsedFile, calls: Option<&str>, bases: Option<&str>)
     -> Result<BTreeMap<usize, Kind>, OverBudget>`: by the first byte of a name, `Call`
     for each `callee`, `Inherits` for the `name` of each base `bases_of` gives; a byte
     in both is `Call`. Other names are absent.
   - `PlacedName` gains `pub kind: Kind`: `Import` when `what` is `Settled::Binds`,
     else what `kinds_of` says at `start`, else `Other`.
-  - `PLACES_VERSION` is 2. What a kept table is derived from also holds the bytes of
-    the calls query (none: one zero byte).
+  - `PLACES_VERSION` is 2. What a kept table is derived from (`places_derived`,
+    `usecases/deps_of_tree/places.rs`) also holds the bytes of the calls query (none:
+    one zero byte). The key of a stored index holds neither, so no indexer runs.
+  - Two private enums named `Kind` exist in the deps crate (`domain/lists.rs`,
+    `domain/entry.rs`): the new one is not imported into those files under that name.
 
 - [ ] **Step 1: Write the failing tests** in `crates/leyline-deps/tests/kinds.rs`, on
   the tree "Kinds" with `places_all`:
@@ -295,7 +326,9 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   #[test] fn a_subscripted_base_names_what_it_subscripts()
   // class A(Generic[T]): `Generic` is Inherits, `T` is Other
   #[test] fn a_language_with_no_queries_gives_import_and_other()
-  // rules() with calls: None, bases: None: every kind is Import or Other
+  // Rules { calls: None, bases: None, ..rules() }: every kind is Import or Other.
+  // `places_all` takes no rules: a helper `places_with(tree, fake, rules)` beside it
+  // in tests/common/trees.rs
   #[test] fn a_table_is_the_same_after_encode_and_decode()
   // Places::decode(&p.encode()) == p, kinds included
   ```
@@ -312,19 +345,23 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 
   ```rust
   #[test] fn a_table_kept_under_an_older_version_is_derived_again_without_the_indexer()
-  // put positions with the fake indexer; put_places a row encoded with first byte 1;
-  // replace the indexer by failing_indexer; places_at returns Kept::Derived, every
-  // PlacedName has a kind, and the failing indexer was not started
+  // with the file's own tools (`Watched`, `places_in`, `s.runs()`): derive once and
+  // take the (key, derived) the store was given; put_places under them the same table
+  // encoded with first byte 1; places_in(.., run: false, ..) gives Kept::Derived,
+  // every PlacedName has a kind, and s.runs() is still 1.
+  // A row kept before this plan is not even found, since what it is kept under
+  // holds PLACES_VERSION: say so in the test's comment. The index is found.
   ```
 
-- [ ] **Step 6: Run** the gates. All pass; the count is 2,513 plus the new tests.
+- [ ] **Step 6: Run** the gates. All pass; the count is 2,787 plus the new tests.
 - [ ] **Step 7: Commit.** `Leyline: a name of the table says what kind of use it is`
 
 ### Task 2: What an import line names
 
 **Files:**
 - Modify: `crates/leyline-deps/src/domain/{graph.rs,places.rs}`,
-  `crates/leyline-cli/src/domain/questions/worktree.rs`
+  `crates/leyline-cli/src/domain/questions/{worktree.rs,lists.rs}` (the second for its
+  unit test, which writes a `PlacedName` in full)
 - Test: `crates/leyline-deps/tests/kinds.rs`, `crates/leyline-deps/tests/graph.rs`
 
 **Interfaces:**
@@ -345,7 +382,15 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   - In a file the indexer was not shown, nothing.
 - `Use`, `written`, `hidden`, `names`, `unresolved`, `Graph::uses` and every `meaning`
   are untouched: the lookup happens beside `Use::Binds`, not in place of it.
-- `leave_out_removed` also empties `bound` on the names it rewrites.
+- `leave_out_removed` also empties `bound` on the names it rewrites, and sets their
+  `kind` to `Import`, so that `Import` and `Settled::Binds` go together everywhere.
+- The lookup of a bound name does not pass through the branch of `name_use` that
+  records a module's symbol (`module_symbols`, `decided`): those feed
+  `Settled::Outside` and `module_references`, and must not move. The file an import
+  line means at a name is what `module_references` already works out for names inside
+  import lines: that is the logic to use.
+- In a file the indexer was not shown, `name_table` keeps `Binds` as it is: `bound`
+  is empty there.
 
 - [ ] **Step 1: Write the failing tests:**
 
@@ -445,7 +490,9 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 - Modify: `crates/leyline-deps/src/domain/{back.rs,through.rs}`,
   `crates/leyline-cli/src/domain/through_folder.rs`,
   `crates/leyline-cli/src/domain/reports/city.rs`,
-  `crates/leyline-city/src/domain/layout.rs`
+  `crates/leyline-city/src/domain/layout.rs`,
+  `crates/leyline-city/tests/common/inputs.rs` and
+  `crates/leyline-city/tests/page_script.rs` (each writes a `User` in full)
 - Test: `crates/leyline-deps/tests/{back.rs,through.rs}`,
   `crates/leyline-cli/tests/folder_reach.rs`
 
@@ -465,6 +512,12 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   cause are exactly the definitions listed under it. A `direct` one has the cause.
 - At the working folder the address is the folder's (`Worktree::here`), as the
   definition's own is.
+- **Existing expectations.** `tests/back.rs` (`expect`) and `tests/through.rs` (`at`,
+  `differently`, and the two `Affected` written out in full) build whole values that
+  existing tests compare with what the walks return. They gain the `through` each
+  definition has by the rule above, worked out by hand from each test's own tree and
+  not copied from what the code gives; nothing else in those tests changes, and the
+  report lists each value given with the step that justifies it.
 
 - [ ] **Step 1: Write the failing tests:**
 
@@ -489,8 +542,9 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 
   ```rust
   #[test] fn the_one_before_a_renamed_definition_has_its_new_address()
-  // HEAD: top uses m1 uses c. The folder changes c and renames m1 to m9:
-  // top is reached through "c.py:m9"
+  // HEAD: top uses m1 uses c. The folder changes c's body and renames m1 to m9, top
+  // calling m9(): top is under c.py:c, reached through "c.py:m9". (A user that does
+  // not follow a rename is in cannot_speak_for and under no cause.)
   ```
 
 - [ ] **Step 2: Run them:** they fail on the missing fields.
@@ -506,8 +560,10 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 **Files:**
 - Create: `crates/leyline-city/src/domain/lines.rs`, `crates/leyline-city/tests/lines.rs`
 - Modify: `crates/leyline-city/src/domain/{layout.rs,describe.rs,mod.rs}`,
-  `crates/leyline-city/src/lib.rs`, `crates/leyline-city/tests/common/inputs.rs`,
-  `crates/leyline-city/tests/describe.rs`
+  `crates/leyline-city/tests/common/inputs.rs`,
+  `crates/leyline-city/tests/describe.rs`,
+  `crates/leyline-cli/src/usecases/city.rs` (it writes an `Input` in full: `lines: None`
+  and nothing else, until Task 6)
 
 **Interfaces:**
 - Consumes: `User::through` (Task 4).
@@ -531,7 +587,9 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   }
   ```
 
-  and `Input` gains `pub lines: Option<Lines>`.
+  and `Input` gains `pub lines: Option<Lines>`. `Line` and `Lines` are not exported
+  at the crate's root, where `Line` already names a line of code (`domain::code`): the
+  command-line crate names them `sorcerer_leyline_city::domain::layout::{Line, Lines}`.
 - Produces, in the description, after `reach` and before `base`:
 
   ```json
@@ -594,9 +652,12 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   #[test] fn the_one_before_is_null_when_it_is_not_drawn()
   // a reach whose user has through = an address outside the path
   #[test] fn no_lines_is_null()
-  #[test] fn the_keys_are_in_this_order()
-  // ..., "buildings", "reach", "lines"
   ```
+
+  The order of the keys is held by two tests that exist in `tests/describe.rs`:
+  `the_keys_in_their_order`, whose list gains `"lines"` after `"reach"`, and
+  `the_folder_adds_its_three_keys`, which then takes the last five keys, `"reach"`,
+  `"lines"`, `"base"`, `"held"`, `"broken"`. No new test of the order is written.
 
 - [ ] **Step 2: Run them:** they fail to compile.
 - [ ] **Step 3: Implement** `domain/lines.rs` (numbering, rows, sums, `left_out`) and
@@ -616,8 +677,12 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 - Consumes: `sorcerer_leyline_deps::domain::lines::{lines, Lines}` (Task 3), the city's
   `Lines` and `Line` (Task 5).
 - Produces: with `--deps` between two commits, `Input::lines` is `Some`. For each
-  language that has an indexer and whose half was had at the later commit, the use
-  case asks for that commit's table as `users --at` does, runs `lines` on it, and
+  language whose entry in `Half::Commits { ends }` is `Ok`, read before `reach_of`
+  takes the half, the use case asks for the later commit's table with
+  `deps_half::language_places(view, asking, &found.to, language, args,
+  StoredTable::MayAnswer)` (the index was stored by the diff's half, so no indexer
+  runs; it does not go through `questions::tables::tables`, which fails the command on
+  the first table it cannot have), runs `lines` on it, and
   writes each `DefId` as its address in the table. A language whose table cannot be
   had gives no lines and is already `not_known`. `not_certain` and `not_yet` are
   empty. Without `--deps`, `None`.
@@ -787,7 +852,9 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
   tests, each ignored.
 - [ ] **Step 3: Add the CI step** beside the one for `city_corpus`:
   `cargo test --release -p sorcerer-leyline --test lines_corpus -- --ignored --nocapture`,
-  with the indexer's variable as `deps_corpus` has it.
+  with `env: LEYLINE_REQUIRE_TOOLS: "1"` as the `deps_corpus` step has it
+  (`LEYLINE_SCIP_PYTHON` is set once for the whole job). The closer model for the
+  tests themselves is `city_corpus.rs`, which runs the program with `city --deps`.
 - [ ] **Step 4: Run** the gates. All pass.
 - [ ] **Step 5: Commit.** `Leyline: lines are proven on httpx`
 
@@ -803,7 +870,10 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 - [ ] **Step 2: `docs/store.md`.** What the table of names now keeps for each name (its
   kind, what an import line names), and that a table kept before is derived again
   with no indexer run.
-- [ ] **Step 3: `languages/python/SOURCES`.** `calls.scm`, written for Leyline.
+- [ ] **Step 3: `languages/python/SOURCES`.** `calls.scm`, written for Leyline. A test
+  (`crates/leyline-testkit/tests/grammar_pins.rs`) reads the entry that begins
+  `Grammar:` and its indented lines: the new paragraph is outside that entry and does
+  not begin with that word.
 - [ ] **Step 4: `docs/decisions.md`.** A section for this piece: what was built, the
   calls of the design and of this plan, and that the look of lines is not designed.
 - [ ] **Step 5: Run** the gates. All pass.
@@ -839,3 +909,45 @@ through `c.py:m1`, the smaller address of two; `p` through `c.py:q`.
 10. **Lines are worked out from the kept table at each answer.** The table is what is
     kept, as today; the lines themselves are not stored. The checkpoint measures what a
     refresh of the live city costs with them.
+
+## Corrected against the merged code, 1 January 2027
+
+Before Task 1 the plan was read against the code of `2f48ad2` by a fresh reader, as
+"For the one who runs the build" asked. No task's purpose changed. What was corrected:
+
+- **The base.** `2f48ad2`; the suite is 2,787 passed, 0 failed, 74 ignored; the list of
+  crates cleaned before a counted run has ten; `LEYLINE_GRAMMARS` is set by hand to an
+  absolute path on every run.
+- **Task 1.** Where the new field of a language is written; the capture `callee` is
+  checked through a new method of the language made ready, since nothing checks a
+  capture today; where `calls` and `bases` of `Rules` are filled; two more files that
+  write a struct in full; the test of the warmed store is written with that file's own
+  tools.
+- **Task 2.** One more file that writes a `PlacedName` in full; a removed definition's
+  names get the kind `Import`; the lookup stays out of the branch that feeds
+  `module_references`.
+- **The tree "Kinds".** How the fixture refers each name, and that each `self` is a
+  local.
+- **Task 4.** Two test files of the city crate write a `User` in full; the folder test
+  has its user follow the rename; the expected values of the two walks' existing tests
+  gain `through`.
+- **Task 5.** `Line` and `Lines` stay off the crate's root; the command-line crate's
+  `Input` gets `lines: None`; the order of keys is held by the two tests that exist.
+- **Task 6.** The later commit's table is asked language by language, and a language
+  whose table cannot be had gives no lines instead of failing the command.
+- **Task 9 and Task 10.** How the CI step gets its tools; where the new paragraph of
+  `SOURCES` may go.
+
+Two of these are calls for the owner to check, beside the ten above:
+
+11. **The existing tests of the two walks compare whole values, so their expected
+    values gain `through`.** The other way was to leave `Back` and `Affected` as they
+    are and give the definition before through a second result beside each walk: no
+    existing expectation would change, at the cost of carrying a second value
+    everywhere the first goes. The plan as approved extends the two types, and that is
+    kept.
+12. **Two existing tests of the order of keys change their lists,** because the
+    description has a new key.
+
+The reference recording asked for before Task 1 is the one made on 31 December 2026
+from this same code, `target/recordings/final-04d82a0-indexer` of the main checkout.
