@@ -12,7 +12,7 @@ use sorcerer_leyline_city::domain::layout::{
 use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_history::domain::def_at::DefAt;
-use sorcerer_leyline_history::domain::git::{BlobId, CommitId};
+use sorcerer_leyline_history::domain::git::BlobId;
 use sorcerer_leyline_history::ports::repository::Repository;
 use sorcerer_leyline_lang::domain::address::{address, parse_address};
 use sorcerer_leyline_lang::domain::registry::by_name;
@@ -23,7 +23,7 @@ use sorcerer_leyline_store::ports::store::Store;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::paths::within;
 use crate::domain::reports::changed::Changed;
-use crate::domain::reports::city::{lines_of, reach_of};
+use crate::domain::reports::city::{later_lines_of, reach_of};
 use crate::domain::reports::diff::{Ends, Half};
 use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;
@@ -130,25 +130,31 @@ where
     };
     let half = diff::found(view, asking, store, folder, &asked, &changed.diff)?;
     let lines = match &half {
-        Half::Commits { ends, .. } => Some(later_lines(view, asking, &changed.to, ends, args)),
+        Half::Commits { ends, .. } => Some(later_lines(view, asking, changed, ends, args)?),
         Half::NotAsked { .. } | Half::Folder(_) => None,
     };
     Ok((reach_of(half), lines))
 }
 
-/// The lines of the tables of names at `to`, the later commit, of each language whose
-/// entry in `ends` was had and whose half at `to` read a file: each table asked once, as
-/// stored when that half was asked, so the indexer does not run for it. A language with
-/// no file read at `to` has no definition there and is not asked (its half at `to` was
+/// The lines of the tables of names at the later commit of `changed`, of each language
+/// whose entry in `ends` was had and whose half there read a file: each table asked once,
+/// as stored when that half was asked, so the indexer does not run for it. A language
+/// with no file read there has no definition there and is not asked (its half there was
 /// never asked, and asking now would run the indexer). A language whose table cannot be
-/// had, for any reason, gives no lines and does not fail the command.
+/// had is said among the notes, and its definitions are things whose uses are not known;
+/// the command goes on. A failure to ask fails it.
+///
+/// The table is the later commit's own, with nothing left out by request: a file `diff`
+/// left out of that half only to match the earlier commit was analysed there, so its
+/// lines are settled uses and are drawn, though the reach, which needs both ends, does
+/// not know it.
 fn later_lines<R, N, D, W, I, G>(
     view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
-    to: &CommitId,
+    changed: &Changed,
     ends: &Ends,
     args: &DepsArgs,
-) -> Lines
+) -> Result<Lines, Error>
 where
     R: Repository,
     N: Notes,
@@ -157,19 +163,24 @@ where
     I: Indexers,
     G: Grammars,
 {
+    let (to, revision) = (&changed.to, changed.typed[1].as_str());
     let mut tables = Vec::new();
+    let mut not_had = Vec::new();
     for (name, both) in ends {
         let read_at_to = matches!(both, Ok((_, at_to)) if !at_to.files.is_empty());
         let Some(language) = by_name(name).filter(|_| read_at_to) else {
             continue;
         };
-        let asked = language_places(view, asking, to, language, args, StoredTable::MayAnswer);
-        if let Ok(Ok(table)) = asked {
-            tables.push(table.places);
+        match language_places(view, asking, to, language, args, StoredTable::MayAnswer)? {
+            Ok(table) => tables.push(table.places),
+            Err(why) => {
+                view.notes.lines_missing(name, revision, &why);
+                not_had.push(*name);
+            }
         }
     }
     let tables: Vec<&Places> = tables.iter().collect();
-    lines_of(&tables)
+    Ok(later_lines_of(&tables, &not_had, &changed.defs_b))
 }
 
 /// What the city is given, the files' bytes aside: the revisions as the answer names them
@@ -311,8 +322,10 @@ mod tests {
     use sorcerer_leyline_lang::domain::registry::for_path;
     use sorcerer_leyline_testkit::TestRepo;
 
+    use sorcerer_leyline_city::domain::layout::Drawn;
+
     use super::*;
-    use crate::adapters::testing::{Bench, Heard, HeardFolder, HeardHalf};
+    use crate::adapters::testing::{Bench, Heard, HeardFolder, HeardHalf, ReadOnceDepsFile};
     use crate::domain::revision::Revision;
 
     const A: &str = "def target():\n    return 1\n";
@@ -442,5 +455,95 @@ mod tests {
         assert_eq!(heard, ["history_indexed 2"]);
         let (made, _) = described(false, CodeLimit::Bytes(size), Ok(index()));
         assert!(made.is_ok());
+    }
+
+    /// The description of [`described`] with the reach asked, the dependency file one
+    /// that lends nothing back once written ([`ReadOnceDepsFile`]): each half is had from
+    /// its run, and the later commit's table, asked after, cannot be.
+    fn described_reading_once() -> (Result<Description, Error>, Vec<String>) {
+        let repo = TestRepo::new();
+        repo.write("a.py", A).write("b.py", B);
+        repo.commit("one");
+        repo.write("a.py", A_EDITED);
+        repo.commit("two");
+        let mut bench = Bench::new(repo);
+        let revision = |bench: &mut Bench, typed: &str| Revision {
+            commit: bench.env.resolve(typed).unwrap(),
+            typed: typed.to_string(),
+        };
+        let args = DepsArgs {
+            run: true,
+            budget_seconds: 60,
+            errors_file: false,
+        };
+        let request = Request {
+            changed: changed::Request {
+                from: revision(&mut bench, "HEAD~1"),
+                to: revision(&mut bench, "HEAD"),
+                under: None,
+            },
+            deps: Some(&args),
+            code_limit: CodeLimit::LeftOut,
+        };
+        let mut store = bench.env.open_store().unwrap();
+        let heard = Heard::default();
+        let half = HeardHalf::new(&heard, Ok(index()), &["a.py", "b.py"]);
+        let mut deps = ReadOnceDepsFile::new();
+        let folder = HeardFolder {
+            heard: &heard,
+            changed: Vec::new(),
+        };
+        let made = city(
+            &mut bench.reading(&mut store, &heard),
+            &mut Asking {
+                deps: &mut deps,
+                workplace: &half.workplace,
+                indexers: &half.indexers,
+            },
+            &folder,
+            &request,
+        );
+        drop(half);
+        (made, heard.notes())
+    }
+
+    /// A table that cannot be had although its half was: the command goes on, the reach
+    /// is what it is otherwise, no line is drawn in the language's files, every thing of
+    /// them is one whose uses are not known, and the notes say so.
+    #[test]
+    fn a_table_that_cannot_be_had_leaves_the_reach_and_says_the_uses_are_not_known() {
+        let (made, heard) = described_reading_once();
+        let made = made.unwrap();
+        let (usual, _) = described(true, CodeLimit::LeftOut, Ok(index()));
+        let usual = usual.unwrap();
+        assert_eq!(made.reach, usual.reach);
+        assert!(!usual.lines.as_ref().unwrap().between.is_empty());
+        let lines = made.lines.expect("lines between two commits");
+        // Every file here is of the one language.
+        assert_eq!(lines.between, Vec::<[u32; 8]>::new());
+        assert_eq!(lines.unfollowed, Vec::<[u32; 2]>::new());
+        let present: Vec<u32> = made
+            .blocks
+            .iter()
+            .map(|b| b.drawn)
+            .chain(made.buildings.iter().map(|b| b.drawn))
+            .enumerate()
+            .filter(|(_, drawn)| *drawn == Drawn::Present)
+            .map(|(i, _)| i as u32)
+            .collect();
+        // `a.py`, `b.py`, `target` and `caller`.
+        assert_eq!(present.len(), 4);
+        assert_eq!(lines.not_yet, present);
+        assert_eq!(heard.iter().filter(|n| *n == "run").count(), 2, "{heard:?}");
+        assert_eq!(
+            heard
+                .iter()
+                .filter(|n| n.starts_with("lines_missing"))
+                .collect::<Vec<_>>(),
+            [&format!(
+                "lines_missing {} HEAD",
+                for_path("a.py").unwrap().name
+            )]
+        );
     }
 }

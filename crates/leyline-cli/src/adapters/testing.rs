@@ -19,7 +19,7 @@ use sorcerer_leyline_history::{
     Repo, TreeListing,
 };
 use sorcerer_leyline_lang::{Grammars, Language, NoGrammar, Ready};
-use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
+use sorcerer_leyline_store::{DepsKey, DepsStore, Oid, SqliteDepsStore, SqliteStore, StoreError};
 use sorcerer_leyline_testkit::TestRepo;
 
 use crate::adapters::disk_folder::DiskFolder;
@@ -91,6 +91,9 @@ impl Notes for Heard {
     }
     fn half_missing(&self, language: &str, revision: &str, _why: &Unavailable) {
         self.hear(format!("half_missing {language} {revision}"));
+    }
+    fn lines_missing(&self, language: &str, revision: &str, _why: &Unavailable) {
+        self.hear(format!("lines_missing {language} {revision}"));
     }
     fn checks_timed(&self, read_back: Duration, indexed_again: Option<Duration>) {
         self.hear(format!("checks_timed {read_back:?} {indexed_again:?}"));
@@ -256,6 +259,102 @@ impl DepsFile for HeardDepsFile<'_> {
     fn has_beside(&self, file_name: &str) -> bool {
         self.heard.hear(format!("has_beside {file_name}"));
         self.beside.iter().any(|name| name == file_name)
+    }
+}
+
+/// A dependency file for a use case's test whose store forgets nothing and lends
+/// nothing back: once an index is stored under a key, every later read of that key, of
+/// the index or of a table, fails, as a file that went bad after it was written would.
+/// The first ask of a tree runs the indexer and is had; a second ask of it cannot be.
+pub(crate) struct ReadOnceDepsFile {
+    dir: tempfile::TempDir,
+    store: Option<ReadOnceStore>,
+}
+
+impl ReadOnceDepsFile {
+    pub(crate) fn new() -> ReadOnceDepsFile {
+        ReadOnceDepsFile {
+            dir: tempfile::tempdir().unwrap(),
+            store: None,
+        }
+    }
+}
+
+impl DepsFile for ReadOnceDepsFile {
+    type Store = ReadOnceStore;
+
+    fn exists(&self) -> bool {
+        self.store.is_some()
+    }
+
+    fn open(&mut self) -> Result<&mut ReadOnceStore, Unavailable> {
+        if self.store.is_none() {
+            let store = SqliteDepsStore::open(&self.dir.path().join("s.deps.db")).unwrap();
+            self.store = Some(ReadOnceStore {
+                store,
+                written: BTreeSet::new(),
+            });
+        }
+        Ok(self.store.as_mut().unwrap())
+    }
+
+    fn close(&mut self) {
+        self.store = None;
+    }
+
+    fn has_beside(&self, _file_name: &str) -> bool {
+        false
+    }
+}
+
+/// The store of [`ReadOnceDepsFile`].
+pub(crate) struct ReadOnceStore {
+    store: SqliteDepsStore,
+    /// The keys an index was stored under.
+    written: BTreeSet<DepsKey>,
+}
+
+impl ReadOnceStore {
+    fn refused(&self, key: &DepsKey) -> Result<(), StoreError> {
+        if self.written.contains(key) {
+            return Err(StoreError::Sqlite("read after it was written".to_string()));
+        }
+        Ok(())
+    }
+}
+
+impl DepsStore for ReadOnceStore {
+    fn positions(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+        self.refused(key)?;
+        self.store.positions(key)
+    }
+    fn put_positions(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {
+        self.written.insert(key.clone());
+        self.store.put_positions(key, bytes)
+    }
+    fn failure(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+        self.store.failure(key)
+    }
+    fn put_failure(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {
+        self.store.put_failure(key, bytes)
+    }
+    fn places(&self, key: &DepsKey, derived: &[u8; 32]) -> Result<Option<Vec<u8>>, StoreError> {
+        self.refused(key)?;
+        self.store.places(key, derived)
+    }
+    fn put_places(
+        &mut self,
+        key: &DepsKey,
+        derived: &[u8; 32],
+        bytes: &[u8],
+    ) -> Result<(), StoreError> {
+        self.store.put_places(key, derived, bytes)
+    }
+    fn forget_failures(&mut self, tree: &Oid, language: &str) -> Result<u64, StoreError> {
+        self.store.forget_failures(tree, language)
+    }
+    fn file_name(&self) -> String {
+        self.store.file_name()
     }
 }
 

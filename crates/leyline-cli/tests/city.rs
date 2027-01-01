@@ -1399,6 +1399,132 @@ mod lines {
         assert_eq!(v["lines"]["unfollowed"], json!([]));
     }
 
+    /// `c.py`: `go` calls `make` of `b.py`.
+    const C_CALLS_MAKE: &str = "from b import make\n\n\ndef go():\n    return make()\n";
+
+    /// The tree "Kinds" with `c.py`, in two commits, `f` edited in the second; the
+    /// indexer could not analyse the files `fails[n]` lists at commit `n`. Returns the
+    /// history and the picky stand-in that fails on them.
+    fn kinds_left_out(fails: [&str; 2]) -> (History, std::path::PathBuf) {
+        let mut h = History::new();
+        for (n, (key, a)) in [("one", A), ("two", A_EDITED)].into_iter().enumerate() {
+            let files = [("a.py", a), ("b.py", B), ("c.py", C_CALLS_MAKE)];
+            let index = FakeIndex::new(python(), &files)
+                .module(At("b.py", "a", 1), "a")
+                .refer(At("b.py", "Base", 1), "a.py:Base")
+                .refer(At("b.py", "f", 1), "a.py:f")
+                .refer(At("b.py", "Base", 2), "a.py:Base")
+                .refer(At("b.py", "f", 2), "a.py:f")
+                .refer(At("b.py", "f", 3), "a.py:f")
+                .refer(At("b.py", "Base", 3), "a.py:Base")
+                .local(At("a.py", "self", 1), 1)
+                .local(At("b.py", "self", 1), 1)
+                .module(At("c.py", "b", 1), "b")
+                .refer(At("c.py", "make", 1), "b.py:make")
+                .refer(At("c.py", "make", 2), "b.py:make")
+                .scip();
+            h.write(".fake-fails.pyi", fails[n]);
+            commit(&mut h, key, &files, index);
+        }
+        let picky = h.picky();
+        (h, picky)
+    }
+
+    /// `between` by address: from, to, and the six numbers after them.
+    fn rows_by_address(v: &Value) -> Vec<(String, String, Vec<u64>)> {
+        let things = things(v);
+        let thing = |n: &Value| things[n.as_u64().unwrap() as usize].clone();
+        v["lines"]["between"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let r = r.as_array().unwrap();
+                let numbers = r[2..].iter().map(|n| n.as_u64().unwrap()).collect();
+                (thing(&r[0]), thing(&r[1]), numbers)
+            })
+            .collect()
+    }
+
+    /// The things of the list `key` of `lines` by address: each entry, or its first
+    /// number when it is a row.
+    fn listed(v: &Value, key: &str) -> Vec<String> {
+        let things = things(v);
+        v["lines"][key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                let n = if e.is_array() { &e[0] } else { e };
+                things[n.as_u64().unwrap() as usize].clone()
+            })
+            .collect()
+    }
+
+    fn block_reach(v: &Value, path: &str) -> Value {
+        v["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["path"] == path)
+            .unwrap_or_else(|| panic!("no block of {path}: {v}"))["reach"]
+            .clone()
+    }
+
+    fn of_b(address: &str) -> bool {
+        address == "b.py" || address.starts_with("b.py:")
+    }
+
+    /// The things of `b.py`, in the order of the description.
+    const B_THINGS: [&str; 4] = ["b.py", "b.py:Sub", "b.py:Sub.run", "b.py:make"];
+
+    #[test]
+    fn a_file_the_indexer_left_out_at_the_later_commit_starts_no_line() {
+        let (h, picky) = kinds_left_out(["", "b.py\n"]);
+        let out = h.run_with(&picky, &["city", "HEAD~1", "HEAD", "--deps", "--json"], 0);
+        let v = json_of(&out.stdout);
+        assert_eq!(block_reach(&v, "b.py"), "not_known", "{}", v["reach"]);
+        let rows = rows_by_address(&v);
+        // No row of any kind, import included, starts at a thing of `b.py`, and none of
+        // its things has a name not followed.
+        assert!(rows.iter().all(|(from, _, _)| !of_b(from)), "{rows:?}");
+        assert!(listed(&v, "unfollowed").iter().all(|a| !of_b(a)));
+        // The rows of `c.py` into `b.py`, which the table settles, are there.
+        let into_b: Vec<(&str, &str)> = rows
+            .iter()
+            .filter(|(_, to, _)| of_b(to))
+            .map(|(from, to, _)| (from.as_str(), to.as_str()))
+            .collect();
+        assert_eq!(
+            into_b,
+            [
+                ("c.py", "b.py"),
+                ("c.py", "b.py:make"),
+                ("c.py:go", "b.py:make")
+            ],
+            "{rows:?}"
+        );
+        // What the things of `b.py` use is not known.
+        assert_eq!(listed(&v, "not_yet"), B_THINGS, "{}", v["lines"]);
+    }
+
+    #[test]
+    fn a_file_left_out_only_to_match_the_earlier_commit_keeps_its_lines() {
+        // The indexer could not analyse `b.py` at the earlier commit only: `diff` leaves
+        // it out of the later commit's half to match, so the reach does not know it, but
+        // the later commit's own table analysed it, and its lines are settled uses.
+        let (h, picky) = kinds_left_out(["b.py\n", ""]);
+        let out = h.run_with(&picky, &["city", "HEAD~1", "HEAD", "--deps", "--json"], 0);
+        let v = json_of(&out.stdout);
+        assert_eq!(block_reach(&v, "b.py"), "not_known", "{}", v["reach"]);
+        // The eight rows of "Kinds", all from `b.py`, are there.
+        let rows = rows_by_address(&v);
+        let from_b = rows.iter().filter(|(from, _, _)| of_b(from)).count();
+        assert_eq!(from_b, 8, "{rows:?}");
+        // The one assertion to turn round if the owner rules the other way.
+        assert!(listed(&v, "not_yet").is_empty(), "{}", v["lines"]);
+    }
+
     #[test]
     fn two_runs_give_the_same_bytes() {
         let h = kinds_with(&[]);
@@ -1605,10 +1731,12 @@ mod lines {
         h
     }
 
-    /// Each non-null `through` of each cause is the cause itself or one of the
-    /// definitions under it.
-    fn every_before_is_under_its_cause(reach: &Value) {
-        for cause in reach["causes"].as_array().unwrap() {
+    /// There are `causes` causes, and each non-null `through` of each is the cause
+    /// itself or one of the definitions under it.
+    fn every_before_is_under_its_cause(reach: &Value, causes: usize) {
+        let all = reach["causes"].as_array().unwrap();
+        assert_eq!(all.len(), causes, "{reach}");
+        for cause in all {
             let definitions = cause["definitions"].as_array().unwrap();
             for before in cause["through"].as_array().unwrap() {
                 assert!(
@@ -1640,7 +1768,7 @@ mod lines {
             .position(|d| d == "c.py:top")
             .unwrap_or_else(|| panic!("c.py:top is under no cause: {reach}"));
         assert_eq!(cause["through"][at], "c.py:m9", "{reach}");
-        every_before_is_under_its_cause(reach);
+        every_before_is_under_its_cause(reach, 1);
     }
 
     /// A method's body long enough that an edit of one line keeps it the same
@@ -1685,7 +1813,7 @@ mod lines {
         );
         assert_eq!(v["changes"][0]["from"], "c.py:c");
         let reach = &v["reach"];
-        assert_eq!(reach["causes"], json!([]), "{reach}");
+        every_before_is_under_its_cause(reach, 0);
         assert_eq!(reach["cannot_speak_for"], json!([]), "{reach}");
         assert_eq!(reach["total"], 0, "{reach}");
 
@@ -1720,7 +1848,7 @@ mod lines {
             }]),
             "{reach}"
         );
-        every_before_is_under_its_cause(reach);
+        every_before_is_under_its_cause(reach, 1);
         assert_eq!(v["lines"], Value::Null);
     }
 }

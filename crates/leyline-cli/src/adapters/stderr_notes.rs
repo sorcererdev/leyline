@@ -120,6 +120,16 @@ impl Notes for StderrNotes {
             self.say(&said);
         }
     }
+
+    fn lines_missing(&self, language: &str, revision: &str, why: &Unavailable) {
+        self.say(&format!(
+            "leyline: the lines between definitions cannot be worked out for {} at {}: {}. \
+             What its files use is not known; the rest is drawn.",
+            clean(language),
+            clean(revision),
+            clean(&why.reason()),
+        ));
+    }
 }
 
 impl StderrNotes {
@@ -332,6 +342,22 @@ mod tests {
             notes.kept(),
             "leyline: the dependency half cannot be had for toy at HEAD: idx was not found.\n\
              Install idx or set LEYLINE_IDX.\n"
+        );
+    }
+
+    /// A table that cannot be had is said whatever its reason, with that reason's words.
+    #[test]
+    fn lines_missing_are_said_with_the_reason() {
+        let notes = StderrNotes::keeping();
+        let failed = Unavailable::Store {
+            reason: "locked".to_string(),
+        };
+        notes.lines_missing("toy", "HEAD", &failed);
+        assert_eq!(
+            notes.kept(),
+            "leyline: the lines between definitions cannot be worked out for toy at HEAD: \
+             the dependency file cannot be used: locked. What its files use is not known; the \
+             rest is drawn.\n"
         );
     }
 

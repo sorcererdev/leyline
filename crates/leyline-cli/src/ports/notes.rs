@@ -36,6 +36,10 @@ pub(crate) trait Notes {
     /// The dependency half of `language` at `revision` (as written) cannot be had for
     /// `why`, and the command goes on without it.
     fn half_missing(&self, language: &str, revision: &str, why: &Unavailable);
+    /// The half of `language` at `revision` (as written) was had, but its table of names
+    /// cannot be had for `why`: the lines of its definitions are not drawn, and what they
+    /// use is not known. The command goes on.
+    fn lines_missing(&self, language: &str, revision: &str, why: &Unavailable);
     /// The checks of a rename were run, pass or fail: the read-back took `read_back`;
     /// the second check, run only when the read-back passed, took `indexed_again`. Said
     /// on stderr, not in the answer, so that one request's answer is the same bytes each

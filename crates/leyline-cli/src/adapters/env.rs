@@ -242,6 +242,10 @@ impl Notes for NotesInForce {
         self.in_force().half_missing(language, revision, why);
     }
 
+    fn lines_missing(&self, language: &str, revision: &str, why: &Unavailable) {
+        self.in_force().lines_missing(language, revision, why);
+    }
+
     fn checks_timed(&self, read_back: Duration, indexed_again: Option<Duration>) {
         self.in_force().checks_timed(read_back, indexed_again);
     }

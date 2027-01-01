@@ -7,6 +7,8 @@ use sorcerer_leyline_deps::domain::lines::lines;
 use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::domain::through::{Affected, Cause, Through};
 use sorcerer_leyline_deps::domain::tree::NotCovered;
+use sorcerer_leyline_history::domain::def_at::DefAt;
+use sorcerer_leyline_lang::domain::address::address;
 
 use crate::domain::file_not_covered::files_not_covered;
 use crate::domain::reports::deps_half::HalfOf;
@@ -146,15 +148,40 @@ fn paths(files: &[NotCovered]) -> Vec<String> {
     files.iter().map(|f| f.path.clone()).collect()
 }
 
+/// The lines of the later commit, as the city takes them: those of `tables`
+/// ([`lines_of`]), and, as things whose uses are not known, every definition of `defs`,
+/// the later commit's, in a language of `not_had`, whose half was had but whose table
+/// could not be. `not_yet` is sorted, each once.
+pub(crate) fn later_lines_of(tables: &[&Places], not_had: &[&str], defs: &[DefAt]) -> Lines {
+    let mut all = lines_of(tables);
+    all.not_yet.extend(
+        defs.iter()
+            .filter(|d| not_had.contains(&d.language.as_str()))
+            .map(|d| address(&d.path, &d.def.name)),
+    );
+    all.not_yet.sort();
+    all.not_yet.dedup();
+    all
+}
+
 /// The lines of `tables`, one table for each language, as the city takes them: each
 /// definition written as its address in its own table, the tables' lines one after the
 /// other in the order given. No two tables name one pair, since an address is of one
-/// file and a file of one language. None is HEAD's or left for later.
+/// file and a file of one language. The definitions of a file the indexer did not
+/// analyse are in `not_yet`, in the table's order: what they use is not known. None is
+/// HEAD's.
 pub(crate) fn lines_of(tables: &[&Places]) -> Lines {
     let mut all = Lines::default();
     for places in tables {
         let found = lines(places);
         let address = |id| places.defs[id as usize].address.clone();
+        all.not_yet.extend(
+            places
+                .defs
+                .iter()
+                .filter(|d| places.files[d.file as usize].not_covered.is_some())
+                .map(|d| d.address.clone()),
+        );
         all.between.extend(found.lines.into_iter().map(|l| Line {
             from: address(l.from),
             to: address(l.to),

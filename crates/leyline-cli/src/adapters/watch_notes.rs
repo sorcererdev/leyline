@@ -55,6 +55,8 @@ impl Notes for WatchNotes {
 
     fn half_missing(&self, _language: &str, _revision: &str, _why: &Unavailable) {}
 
+    fn lines_missing(&self, _language: &str, _revision: &str, _why: &Unavailable) {}
+
     fn checks_timed(&self, _read_back: Duration, _indexed_again: Option<Duration>) {}
 }
 
