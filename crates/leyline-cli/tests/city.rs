@@ -1640,6 +1640,36 @@ mod lines {
         assert_eq!(lines["unfollowed"], json!([[7, 1]]));
         assert_eq!(lines["not_certain"], json!([]));
         assert_eq!(lines["not_yet"], json!([]));
+        // Without `--deps` the folder has no lines.
+        assert_eq!(city(&h, &[])["lines"], Value::Null);
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_has_its_lines_marked_not_certain() {
+        let h = kinds_at_head();
+        h.write("b.py", B.replace("return Base()", "return (Base()"));
+        let v = city(&h, &["--deps"]);
+        assert_eq!(v["held"], json!(["b.py"]), "{v}");
+        assert_eq!(things(&v), KINDS_THINGS, "{v}");
+        // HEAD's rows stand. Of `b.py`'s things, `b.py` (1), `Sub` (5), `Sub.run` (6)
+        // and `make` (7) each start one: all four are not certain, nothing of `a.py`.
+        assert_eq!(rows_by_address(&v), kinds_rows(), "{}", v["lines"]);
+        assert_eq!(
+            v["lines"]["not_certain"],
+            json!([1, 5, 6, 7]),
+            "{}",
+            v["lines"]
+        );
+        // The reach of the same answer cannot speak for them either.
+        let unspoken: Vec<&str> = v["reach"]["cannot_speak_for"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        for address in ["b.py", "b.py:Sub", "b.py:Sub.run", "b.py:make"] {
+            assert!(unspoken.contains(&address), "{address}: {}", v["reach"]);
+        }
     }
 
     #[test]
