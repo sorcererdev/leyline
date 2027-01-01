@@ -362,18 +362,26 @@ fn the_keys_of_through_are_the_definitions_found() {
 
 #[test]
 fn a_module_is_before_nothing() {
-    // `c.py` calls `c` at its top level, and `n` refers to the module `c.py`.
+    // `c.py` calls `c` at its top level, so the module is under `c` at step 1 beside `m1`.
+    // `n` refers to the module only; `r` uses the module and `m1`, and the module's
+    // address is the smaller.
     let c = format!("{CHAINS}\nc()\n");
-    let e = "def n():\n    return c\n";
+    let e = "def n():\n    return c\n\n\ndef r():\n    return c.m1()\n";
     let tree = [("c.py", c.as_str()), ("e.py", e)];
     let fake = chains_index(&tree)
         .refer(At("c.py", "c", 5), "c.py:c")
-        .refer(At("e.py", "c", 1), "c.py");
+        .refer(At("e.py", "c", 1), "c.py")
+        .refer(At("e.py", "c", 2), "c.py")
+        .refer(At("e.py", "m1", 1), "c.py:m1");
     let p = places_all(&tree, &fake);
     let found = back(&p, &["c.py:c"], &[], &[]);
     let (cause, module) = (def_id(&p, "c.py:c"), def_id(&p, "c.py"));
     let through = &found.through[&cause];
     assert_eq!(through.get(&module), Some(&cause));
+    assert_eq!(
+        through.get(&def_id(&p, "e.py:r")),
+        Some(&def_id(&p, "c.py:m1"))
+    );
     assert!(!through.values().any(|&before| before == module));
     assert!(!through.contains_key(&def_id(&p, "e.py:n")));
 }

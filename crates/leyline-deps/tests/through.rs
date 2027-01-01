@@ -1231,6 +1231,8 @@ fn following_the_one_before_ends_at_the_cause() {
     assert!(!through.causes.is_empty());
     for cause in &through.causes {
         let before = befores(cause);
+        // Some definition is reached through another than the cause itself.
+        assert!(before.values().any(|&b| b != Some(cause.cause.as_str())));
         for &start in before.keys() {
             let mut at = start;
             let mut steps = 0;
@@ -1252,6 +1254,8 @@ fn every_definition_on_the_way_is_under_the_same_cause() {
     assert!(!through.causes.is_empty());
     for cause in &through.causes {
         let before = befores(cause);
+        // Some definition is reached through another than the cause itself.
+        assert!(before.values().any(|&b| b != Some(cause.cause.as_str())));
         for (d, b) in &before {
             let b = b.unwrap_or_else(|| panic!("{d} names none"));
             assert!(
@@ -1286,4 +1290,35 @@ fn an_unattributed_definition_names_none() {
     for d in &through.unattributed {
         assert_eq!(d.through, None, "{d:?}");
     }
+}
+
+#[test]
+fn a_module_under_the_cause_is_before_nothing() {
+    // `c.py` calls `c` at its top level, so the module is under `c` at step 1 beside `m1`;
+    // `r` uses the module and `m1`, and the module's address is the smaller.
+    let c = format!("{CHAINS}\nc()\n");
+    let edited = c.replace("return 1", "return 2");
+    let e = "import c\n\n\ndef r():\n    return c.m1()\n";
+    let mut refs = CHAINS_REFS.to_vec();
+    refs.extend([
+        ("c.py", "c", 5, "c.py:c"),
+        ("e.py", "c", 2, "c.py"),
+        ("e.py", "m1", 1, "c.py:m1"),
+    ]);
+    let through = run(
+        &Tree {
+            files: &[("c.py", &c), ("e.py", e)],
+            refs: &refs,
+        },
+        &Tree {
+            files: &[("c.py", &edited), ("e.py", e)],
+            refs: &refs,
+        },
+    )
+    .through;
+    assert_eq!(through.causes.len(), 1, "{through:?}");
+    let before = befores(&through.causes[0]);
+    assert_eq!(before.get("c.py"), Some(&Some("c.py:c")), "{before:?}");
+    assert_eq!(before.get("e.py:r"), Some(&Some("c.py:m1")), "{before:?}");
+    assert!(!before.values().any(|&b| b == Some("c.py")), "{before:?}");
 }
