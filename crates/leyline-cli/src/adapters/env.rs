@@ -177,6 +177,9 @@ pub(crate) struct Env {
     pub(crate) notes: NotesInForce,
     /// The grammars every file is parsed with: the process's one value.
     pub(crate) grammars: &'static GrammarsInForce,
+    /// The indexers found, and what each was answered: every `Asking` this environment
+    /// hands out shares them, so one command asks an indexer its version once.
+    indexers: FoundIndexers,
 }
 
 /// The notes a command runs with: one of the two adapters of [`Notes`].
@@ -313,6 +316,7 @@ impl Env {
             deps_dir,
             notes: NotesInForce::Stderr(StderrNotes::default()),
             grammars: grammars_in_force(),
+            indexers: FoundIndexers::new(),
         })
     }
 
@@ -411,6 +415,7 @@ impl Env {
         DependencyHalf {
             file: SqliteDepsFile::new(self.deps_path(), self.deps_dir()),
             workplace: ScratchWorkplace::new(&self.deps_dir, &self.repo),
+            indexers: &self.indexers,
         }
     }
 }
@@ -420,6 +425,7 @@ impl Env {
 pub(crate) struct DependencyHalf<'a> {
     file: SqliteDepsFile,
     workplace: ScratchWorkplace<'a>,
+    indexers: &'a FoundIndexers,
 }
 
 impl<'a> DependencyHalf<'a> {
@@ -431,7 +437,7 @@ impl<'a> DependencyHalf<'a> {
         Asking {
             deps: &mut self.file,
             workplace: &self.workplace,
-            indexers: &FoundIndexers,
+            indexers: self.indexers,
         }
     }
 }

@@ -1301,6 +1301,14 @@ mod lines {
         assert_eq!(h.fake_runs(), 2);
     }
 
+    #[test]
+    fn a_city_of_two_commits_asks_the_indexer_its_version_once() {
+        let h = kinds_with(&[]);
+        city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        assert_eq!(h.fake_version_asks(), 1);
+        assert_eq!(h.fake_runs(), 2);
+    }
+
     /// The lines of `text`, from `  "lines": {` to its closing brace at two spaces.
     fn lines_part(text: &str) -> Vec<&str> {
         let all: Vec<&str> = text.lines().collect();

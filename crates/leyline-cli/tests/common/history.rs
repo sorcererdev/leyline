@@ -156,6 +156,17 @@ impl History {
             .unwrap_or(0)
     }
 
+    /// How many times the fake indexer has been asked its version: the times it was
+    /// started, less the times it ran in a tree.
+    pub fn fake_version_asks(&self) -> usize {
+        let lines = |name: &str| {
+            std::fs::read_to_string(self.tools().join(name))
+                .map(|log| log.lines().count())
+                .unwrap_or(0)
+        };
+        lines(sorcerer_leyline_testkit::STARTS_LOG) - lines("runs.log")
+    }
+
     pub fn write(&self, rel: &str, contents: impl AsRef<[u8]>) -> &Self {
         self.r.write(rel, contents);
         self

@@ -557,14 +557,23 @@ pub fn failing_indexer(dir: &Path, last_line: &str) -> std::path::PathBuf {
         .write()
 }
 
-/// The start of the stand-in `DIR/name`: it says `fake 1.0` when asked its version; run in
-/// a tree, it appends a line to `DIR/runs.log`. `indexes` are written as the `<key>.scip`
+/// The file of `DIR` to which every stand-in adds a line each time it is started, for any
+/// reason: asked its version or run in a tree. The runs are in `runs.log`, so the asks of
+/// its version are the lines of this file that `runs.log` does not have.
+pub const STARTS_LOG: &str = "starts.log";
+
+/// The start of the stand-in `DIR/name`: it adds a line to `DIR/starts.log` each time it
+/// is started, says `fake 1.0` when asked its version; run in a tree, it appends a line to
+/// `DIR/runs.log`. `indexes` are written as the `<key>.scip`
 /// files that [`StandIn::copy_index`] copies from.
 fn indexer(dir: &Path, name: &str, indexes: &[(&str, Vec<u8>)]) -> StandIn {
     for (key, bytes) in indexes {
         std::fs::write(dir.join(format!("{key}.scip")), bytes).expect("write an index");
     }
     let mut stand_in = StandIn::new(dir, name);
-    stand_in.version("fake 1.0").log(&dir.join("runs.log"));
+    stand_in
+        .log(&dir.join(STARTS_LOG))
+        .version("fake 1.0")
+        .log(&dir.join("runs.log"));
     stand_in
 }

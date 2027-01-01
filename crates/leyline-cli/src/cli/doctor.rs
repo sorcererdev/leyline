@@ -31,7 +31,7 @@ pub(crate) fn run(global: &GlobalOptions, format: Format) -> Result<String, Fail
     let request = request_of(&repo, &store);
     let report = doctor(
         &request,
-        &FoundIndexers,
+        &FoundIndexers::new(),
         &ProcessEnvironment,
         grammars_in_force(),
     );
