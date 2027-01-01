@@ -1733,6 +1733,51 @@ mod reach {
     }
 
     #[test]
+    fn the_live_answer_has_the_lines_the_command_gives() {
+        let (h, _) = package();
+        let w = watch_env(&h, &["--deps"], &h.fake_env());
+        let state = w.settled(0);
+        assert_eq!(state["reach"], "in", "{state}");
+        let (n, _) = w.answer();
+        // A save: `g`'s text changed.
+        h.write("b.py", B_EDITED);
+        let state = w.settled(n);
+        assert_eq!(state["reach"], "in", "{state}");
+        let (_, served) = w.answer();
+        let printed = h.run_fake(&["city", "--deps", "--json"], 0).stdout;
+        assert_eq!(served, printed);
+        let v = json_of(&served);
+        let things: Vec<&str> = ["blocks", "buildings"]
+            .iter()
+            .flat_map(|key| v[*key].as_array().unwrap())
+            .map(|t| t["address"].as_str().unwrap())
+            .collect();
+        let number = |address: &str| things.iter().position(|a| *a == address).unwrap();
+        // HEAD's lines: `g` uses `f`, and `h` uses `g`; `g`'s are not certain.
+        let lines = &v["lines"];
+        let ends: Vec<(usize, usize)> = lines["between"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no lines: {lines}"))
+            .iter()
+            .map(|r| {
+                (
+                    r[0].as_u64().unwrap() as usize,
+                    r[1].as_u64().unwrap() as usize,
+                )
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                (number("b.py:g"), number("a.py:f")),
+                (number("c.py:h"), number("b.py:g"))
+            ],
+            "{lines}"
+        );
+        assert_eq!(lines["not_certain"], serde_json::json!([number("b.py:g")]));
+    }
+
+    #[test]
     fn the_store_in_the_folder_gives_no_loop() {
         let (h, _) = package();
         let store = h.r.path().join("data").join("s.db");

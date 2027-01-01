@@ -1581,6 +1581,213 @@ mod lines {
         assert!(listed(&v, "not_yet").is_empty(), "{}", v["lines"]);
     }
 
+    /// The tree "Kinds" committed once: HEAD, whose table the folder's lines are from.
+    fn kinds_at_head() -> History {
+        let mut h = History::new();
+        let files = [("a.py", A), ("b.py", B)];
+        commit(&mut h, "one", &files, kinds_index(A, B, true));
+        h
+    }
+
+    /// The eight rows of "Kinds" by address, in their order: from, to, and the six
+    /// numbers after them.
+    fn kinds_rows() -> Vec<(String, String, Vec<u64>)> {
+        [
+            ("b.py", "a.py", [0, 0, 0, 0, 1, 0]),
+            ("b.py", "a.py:Base", [0, 0, 0, 0, 1, 0]),
+            ("b.py", "a.py:f", [0, 0, 0, 0, 1, 0]),
+            ("b.py:Sub", "a.py:Base", [1, 0, 1, 0, 0, 0]),
+            ("b.py:Sub", "a.py:Base.__init__", [0, 0, 0, 0, 0, 1]),
+            ("b.py:Sub.run", "a.py:f", [2, 1, 0, 1, 0, 0]),
+            ("b.py:make", "a.py:Base", [1, 1, 0, 0, 0, 0]),
+            ("b.py:make", "a.py:Base.__init__", [0, 0, 0, 0, 0, 1]),
+        ]
+        .into_iter()
+        .map(|(from, to, n)| (from.to_string(), to.to_string(), n.to_vec()))
+        .collect()
+    }
+
+    /// `b.py` with the body of `make` edited.
+    const B_MAKE_EDITED: &str = "from a import Base, f\n\n\
+                                 class Sub(Base):\n    def run(self):\n        f()\n        return f\n\n\
+                                 def make():\n    g()\n    x = 3\n    return Base()\n";
+
+    #[test]
+    fn the_folder_keeps_heads_lines() {
+        let h = kinds_at_head();
+        let v = city(&h, &["--deps"]);
+        assert_eq!(v["reach"]["basis"], "uses_at_head", "{}", v["reach"]);
+        assert_eq!(things(&v), KINDS_THINGS, "{v}");
+        let lines = &v["lines"];
+        // The rows of "Kinds" as the city of two commits gives them.
+        assert_eq!(
+            lines["between"],
+            json!([
+                [1, 0, 0, 0, 0, 0, 1, 0],
+                [1, 2, 0, 0, 0, 0, 1, 0],
+                [1, 4, 0, 0, 0, 0, 1, 0],
+                [5, 2, 1, 0, 1, 0, 0, 0],
+                [5, 3, 0, 0, 0, 0, 0, 1],
+                [6, 4, 2, 1, 0, 1, 0, 0],
+                [7, 2, 1, 1, 0, 0, 0, 0],
+                [7, 3, 0, 0, 0, 0, 0, 1]
+            ]),
+            "{lines}"
+        );
+        assert_eq!(lines["files"], json!([[1, 0, 4, 2, 1, 1, 3]]));
+        assert_eq!(lines["areas"], json!([]));
+        assert_eq!(lines["left_out"], 0);
+        assert_eq!(lines["unfollowed"], json!([[7, 1]]));
+        assert_eq!(lines["not_certain"], json!([]));
+        assert_eq!(lines["not_yet"], json!([]));
+    }
+
+    #[test]
+    fn a_definition_whose_text_changed_has_its_lines_marked_not_certain() {
+        let h = kinds_at_head();
+        h.write("b.py", B_MAKE_EDITED);
+        let v = city(&h, &["--deps"]);
+        assert_eq!(things(&v), KINDS_THINGS, "{v}");
+        // HEAD's lines out of `make` are kept, and it alone is not certain.
+        assert_eq!(rows_by_address(&v), kinds_rows(), "{}", v["lines"]);
+        assert_eq!(v["lines"]["not_certain"], json!([7]), "{}", v["lines"]);
+        assert_eq!(v["lines"]["not_yet"], json!([]));
+    }
+
+    #[test]
+    fn one_that_names_an_added_definition_is_marked_too() {
+        let h = kinds_at_head();
+        h.write("a.py", format!("{A}\n\ndef g():\n    return 3\n"));
+        let v = city(&h, &["--deps"]);
+        // `make`, untouched, writes `g`, which the folder added: what it uses may have
+        // changed.
+        assert_eq!(rows_by_address(&v), kinds_rows(), "{}", v["lines"]);
+        assert_eq!(listed(&v, "not_certain"), ["b.py:make"], "{}", v["lines"]);
+        assert_eq!(listed(&v, "not_yet"), ["a.py:g"], "{}", v["lines"]);
+    }
+
+    #[test]
+    fn a_line_to_a_renamed_definition_ends_at_its_new_place() {
+        let h = kinds_at_head();
+        h.write("a.py", A.replace("def f()", "def h()"));
+        let v = city(&h, &["--deps"]);
+        let rows = rows_by_address(&v);
+        assert!(
+            rows.contains(&(
+                "b.py:Sub.run".to_string(),
+                "a.py:h".to_string(),
+                vec![2, 1, 0, 1, 0, 0]
+            )),
+            "{rows:?}"
+        );
+        // Every row of "Kinds" into `f` ends at `h`; the others are as they were.
+        let renamed: Vec<(String, String, Vec<u64>)> = kinds_rows()
+            .into_iter()
+            .map(|(from, to, n)| match to.as_str() {
+                "a.py:f" => (from, "a.py:h".to_string(), n),
+                _ => (from, to, n),
+            })
+            .collect();
+        assert_eq!(rows, renamed, "{}", v["lines"]);
+        assert_eq!(v["lines"]["left_out"], 0);
+    }
+
+    #[test]
+    fn a_line_to_a_removed_definition_is_gone() {
+        let h = kinds_at_head();
+        h.write(
+            "a.py",
+            "class Base:\n    def __init__(self):\n        pass\n",
+        );
+        let v = city(&h, &["--deps"]);
+        // By hand: the rows of "Kinds" into `f` (the import of `b.py` and the uses of
+        // `Sub.run`) are gone; the other six stay, and none is counted left out.
+        let kept: Vec<(String, String, Vec<u64>)> = kinds_rows()
+            .into_iter()
+            .filter(|(_, to, _)| to != "a.py:f")
+            .collect();
+        assert_eq!(kept.len(), 6);
+        assert_eq!(rows_by_address(&v), kept, "{}", v["lines"]);
+        assert_eq!(v["lines"]["left_out"], 0);
+        // `b.py` to `a.py`: uses 2 (`Sub` and `make`), call 1, inherits 1, other 0,
+        // import 2.
+        assert_eq!(things(&v)[..2], ["a.py", "b.py"]);
+        assert_eq!(v["lines"]["files"], json!([[1, 0, 2, 1, 1, 0, 2]]));
+    }
+
+    #[test]
+    fn an_added_definition_is_not_yet() {
+        let h = kinds_at_head();
+        h.write("a.py", format!("{A}\n\ndef k():\n    return 3\n"));
+        let v = city(&h, &["--deps"]);
+        // `k` has no line out, and nothing writes its name: nothing is uncertain.
+        assert_eq!(rows_by_address(&v), kinds_rows(), "{}", v["lines"]);
+        assert_eq!(listed(&v, "not_yet"), ["a.py:k"], "{}", v["lines"]);
+        assert_eq!(v["lines"]["not_certain"], json!([]));
+    }
+
+    #[test]
+    fn an_added_definition_of_a_language_with_no_table_is_not_in_not_yet() {
+        // HEAD: "Kinds" and `lib.rs`, of a language the history has no index for.
+        let mut h = History::new();
+        let files = [("a.py", A), ("b.py", B), ("lib.rs", RS_ONE)];
+        commit(&mut h, "one", &files, kinds_index(A, B, true));
+        h.write(
+            "lib.rs",
+            format!("{RS_ONE}\npub fn more() -> u32 {{\n    7\n}}\n"),
+        );
+        h.write("a.py", format!("{A}\n\ndef k():\n    return 3\n"));
+        let v = city(&h, &["--deps"]);
+        let added: Vec<&str> = v["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["change"] == "added")
+            .map(|c| c["address"].as_str().unwrap())
+            .collect();
+        assert_eq!(added, ["a.py:k", "lib.rs:more"], "{v}");
+        let block = v["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["path"] == "lib.rs")
+            .unwrap_or_else(|| panic!("no block of lib.rs: {v}"));
+        assert_eq!(block["reach"], "not_known");
+        // `more` is like every other thing of its language: not known, never "not yet".
+        assert_eq!(listed(&v, "not_yet"), ["a.py:k"], "{}", v["lines"]);
+    }
+
+    #[test]
+    fn a_file_the_indexer_left_out_at_head_starts_no_line_in_the_folder() {
+        // HEAD is the second commit, where the indexer could not analyse `b.py`.
+        let (h, picky) = kinds_left_out(["", "b.py\n"]);
+        let out = h.run_with(&picky, &["city", "--deps", "--json"], 0);
+        let v = json_of(&out.stdout);
+        assert_eq!(v["reach"]["basis"], "uses_at_head", "{}", v["reach"]);
+        let rows = rows_by_address(&v);
+        // No row of any kind starts at a thing of `b.py`, and none of its things has a
+        // name not followed.
+        assert!(rows.iter().all(|(from, _, _)| !of_b(from)), "{rows:?}");
+        assert!(listed(&v, "unfollowed").iter().all(|a| !of_b(a)));
+        // The rows of `c.py` into `b.py`, which HEAD's table settles, are there.
+        let into_b: Vec<(&str, &str)> = rows
+            .iter()
+            .filter(|(_, to, _)| of_b(to))
+            .map(|(from, to, _)| (from.as_str(), to.as_str()))
+            .collect();
+        assert_eq!(
+            into_b,
+            [
+                ("c.py", "b.py"),
+                ("c.py", "b.py:make"),
+                ("c.py:go", "b.py:make")
+            ],
+            "{rows:?}"
+        );
+        // What the things of `b.py` use is not known.
+        assert_eq!(listed(&v, "not_yet"), B_THINGS, "{}", v["lines"]);
+    }
+
     #[test]
     fn two_runs_give_the_same_bytes() {
         let h = kinds_with(&[]);
@@ -1905,6 +2112,22 @@ mod lines {
             "{reach}"
         );
         every_before_is_under_its_cause(reach, 1);
-        assert_eq!(v["lines"], Value::Null);
+        // HEAD's lines, in the folder. The things: 0 `c.py`, 1 `c.py:K` (the outline of
+        // what was, which no line ends at), 2 `c.py:K9`, 3 `c.py:K9.m`, 4 `c.py:top`.
+        // `top` calls `m` (`x.m()`, the one name the index settles): one line from 4 to
+        // 3, 1 use, a call. `K9.m` writes `a`, `b` and `d` twice each, names the index
+        // says nothing at: 6 not followed (`self` and `x` are locals). Nothing was added.
+        // The text the folder changed is `K9.m`'s, and `K9.m` starts no line; `top`
+        // starts the one line and is untouched, and the reach can speak for everything:
+        // nothing is not certain.
+        let lines = &v["lines"];
+        assert_eq!(
+            lines["between"],
+            json!([[4, 3, 1, 1, 0, 0, 0, 0]]),
+            "{lines}"
+        );
+        assert_eq!(lines["unfollowed"], json!([[3, 6]]), "{lines}");
+        assert_eq!(lines["not_certain"], json!([]), "{lines}");
+        assert_eq!(lines["not_yet"], json!([]), "{lines}");
     }
 }

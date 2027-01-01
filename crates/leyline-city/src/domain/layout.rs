@@ -87,7 +87,11 @@ pub struct Lines {
     pub unfollowed: Vec<(String, u32)>,
     /// Definitions whose lines out are HEAD's and not certain. Empty between commits.
     pub not_certain: Vec<String>,
-    /// Definitions of the folder that have no lines out yet. Empty between commits.
+    /// Present things whose uses are not known, so whose lines out are not there: at the
+    /// working folder, the definitions the folder added in a file of a language whose
+    /// table was had at HEAD; between commits and at the folder, the present things of a
+    /// file the table (the later commit's, or HEAD's) did not cover; between commits, the
+    /// present things of a language whose table could not be had.
     pub not_yet: Vec<String>,
 }
 

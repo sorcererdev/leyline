@@ -8,6 +8,7 @@ use sorcerer_leyline_deps::domain::unavailable::Unavailable;
 use sorcerer_leyline_history::domain::git::CommitId;
 use sorcerer_leyline_history::domain::semantic_diff::SemanticDiff;
 
+use crate::domain::questions::worktree::Worktree;
 use crate::domain::reports::deps_half::HalfOf;
 use crate::domain::through_folder::FolderThrough;
 
@@ -122,6 +123,10 @@ pub(crate) struct AtFolder {
     pub(crate) through: Option<FolderThrough>,
     /// The files shown to an indexer that differ from HEAD, sorted.
     pub(crate) inputs_changed: Vec<String>,
+    /// The folder as the reach read it: where each of HEAD's definitions is in it. The
+    /// city draws HEAD's lines by it; `diff` writes none of it. Boxed, as it is large
+    /// beside the other kinds of half.
+    pub(crate) worktree: Box<Worktree>,
 }
 
 /// What a language has at HEAD, for a diff from HEAD to the working folder.

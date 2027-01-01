@@ -2,17 +2,21 @@
 //! city crate takes it, with the causes and the lists as `diff` writes them; and the
 //! lines of the tables of names, by address.
 
+use std::collections::BTreeSet;
+
 use sorcerer_leyline_city::domain::layout::{Line, Lines, Reach, ReachLanguage, User};
 use sorcerer_leyline_deps::domain::lines::lines;
 use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::domain::through::{Affected, Cause, Through};
 use sorcerer_leyline_deps::domain::tree::NotCovered;
 use sorcerer_leyline_history::domain::def_at::DefAt;
+use sorcerer_leyline_history::domain::semantic_diff::SemanticDiff;
 use sorcerer_leyline_lang::domain::address::address;
 
 use crate::domain::file_not_covered::files_not_covered;
+use crate::domain::questions::worktree::Worktree;
 use crate::domain::reports::deps_half::HalfOf;
-use crate::domain::reports::diff::{AtFolder, Entry, Half};
+use crate::domain::reports::diff::{AtFolder, AtHead, Entry, Half};
 
 /// How the reach was found, between two commits.
 const MEANING: &str = "meaning";
@@ -164,12 +168,94 @@ pub(crate) fn later_lines_of(tables: &[&Places], not_had: &[&str], defs: &[DefAt
     all
 }
 
+/// The lines at the working folder, as the city takes them: those of HEAD's tables that
+/// `folder` had ([`lines_of`]), each end written at its address in the folder, a line or
+/// a count of names not followed with an end the folder removed left out. Not certain:
+/// each definition a line starts at whose text `diff`, the folder's, gives as changed, or
+/// that the reach cannot speak for. Not yet: the definitions `diff` gives as added in a
+/// file of a language whose table was had, and those of a file HEAD's table did not
+/// cover that the folder still has. Both sorted, each once. An added definition of a
+/// language with no table is not there: like every thing of its language, whose reach
+/// is not known, it will have no lines.
+pub(crate) fn folder_lines_of(folder: &AtFolder, diff: &SemanticDiff) -> Lines {
+    let w = &folder.worktree;
+    let (had, tables): (Vec<&str>, Vec<&Places>) = folder
+        .languages
+        .iter()
+        .filter_map(|(language, at_head)| match at_head {
+            AtHead::Had(places) => Some((*language, places)),
+            AtHead::NoFile | AtHead::NotHad(_) => None,
+        })
+        .unzip();
+    let heads = lines_of(&tables);
+    let between: Vec<Line> = heads
+        .between
+        .into_iter()
+        .filter_map(|l| {
+            Some(Line {
+                from: w.here(&l.from)?,
+                to: w.here(&l.to)?,
+                ..l
+            })
+        })
+        .collect();
+    let unsure: BTreeSet<&str> = diff
+        .changed
+        .iter()
+        .map(|c| c.address.as_str())
+        .chain(
+            folder
+                .through
+                .iter()
+                .flat_map(|t| &t.cannot_speak_for)
+                .map(String::as_str),
+        )
+        .collect();
+    let mut not_certain: Vec<String> = between
+        .iter()
+        .map(|l| &l.from)
+        .filter(|from| unsure.contains(from.as_str()))
+        .cloned()
+        .collect();
+    not_certain.sort();
+    not_certain.dedup();
+    let mut not_yet: Vec<String> = heads
+        .not_yet
+        .iter()
+        .filter_map(|head| w.here(head))
+        .chain(
+            diff.added
+                .iter()
+                .filter(|here| of_a_table(w, &had, here))
+                .cloned(),
+        )
+        .collect();
+    not_yet.sort();
+    not_yet.dedup();
+    Lines {
+        unfollowed: heads
+            .unfollowed
+            .into_iter()
+            .filter_map(|(head, count)| Some((w.here(&head)?, count)))
+            .collect(),
+        between,
+        not_certain,
+        not_yet,
+    }
+}
+
+/// Whether the folder's definition at `here` is in a file of a language of `had`.
+fn of_a_table(w: &Worktree, had: &[&str], here: &str) -> bool {
+    w.def(here)
+        .is_some_and(|(_, file, _)| had.contains(&file.language.name))
+}
+
 /// The lines of `tables`, one table for each language, as the city takes them: each
 /// definition written as its address in its own table, the tables' lines one after the
 /// other in the order given. No two tables name one pair, since an address is of one
 /// file and a file of one language. The definitions of a file the indexer did not
-/// analyse are in `not_yet`, in the table's order: what they use is not known. None is
-/// HEAD's.
+/// analyse are in `not_yet`, in the table's order: what they use is not known. Nothing
+/// is marked not certain.
 pub(crate) fn lines_of(tables: &[&Places]) -> Lines {
     let mut all = Lines::default();
     for places in tables {

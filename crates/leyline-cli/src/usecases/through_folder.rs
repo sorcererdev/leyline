@@ -74,7 +74,8 @@ where
     Ok(AtFolder {
         languages: with_their_tables(entries, tables.tables),
         through,
-        inputs_changed: w.inputs_changed,
+        inputs_changed: std::mem::take(&mut w.inputs_changed),
+        worktree: Box::new(w),
     })
 }
 

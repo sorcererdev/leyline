@@ -1,7 +1,8 @@
 //! `city`: the description of what changed between two revisions, as the city crate
 //! draws it. It computes no change of its own: the items and the definitions are what
 //! `changed` finds, the reach, when asked, is the dependency half as `diff` asks it, and
-//! the lines between two commits are those of the later commit's tables of names.
+//! the lines are those of the later commit's tables of names between two commits, and
+//! HEAD's, carried into the folder, at the working folder.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -23,7 +24,7 @@ use sorcerer_leyline_store::ports::store::Store;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::paths::within;
 use crate::domain::reports::changed::Changed;
-use crate::domain::reports::city::{later_lines_of, reach_of};
+use crate::domain::reports::city::{folder_lines_of, later_lines_of, reach_of};
 use crate::domain::reports::diff::{Ends, Half};
 use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;
@@ -59,9 +60,8 @@ pub(crate) enum CodeLimit {
 
 /// What `changed` finds (the history said first), then, with `deps`, what the
 /// dependency half reaches as `diff` asks it (a half that cannot be had fails, pointing at
-/// leaving out `--deps`, at the working folder too) and, between two commits, the lines
-/// of the later one, then the bytes of the files whose code is carried, then the
-/// description; code over its limit fails.
+/// leaving out `--deps`, at the working folder too) and its lines, then the bytes of the
+/// files whose code is carried, then the description; code over its limit fails.
 pub(crate) fn city<R, S, N, D, W, I, F, G>(
     reading: &mut Reading<'_, R, S, N, G>,
     asking: &mut Asking<'_, D, W, I>,
@@ -99,9 +99,10 @@ where
 }
 
 /// What the dependency half of the change reaches, from `store`, which `changed` read:
-/// asked as `diff` asks it, a half that cannot be had failing as `--deps` says. Between
-/// two commits, with it, the lines of the later commit ([`later_lines`]); none at the
-/// working folder.
+/// asked as `diff` asks it, a half that cannot be had failing as `--deps` says. With it,
+/// the lines: between two commits those of the later commit ([`later_lines`]); at the
+/// working folder HEAD's, carried into the folder ([`folder_lines_of`]), from the tables
+/// the half already had, so nothing more is asked.
 fn reach<R, N, D, W, I, S, F, G>(
     view: &RepoView<'_, R, N, G>,
     asking: &mut Asking<'_, D, W, I>,
@@ -131,7 +132,8 @@ where
     let half = diff::found(view, asking, store, folder, &asked, &changed.diff)?;
     let lines = match &half {
         Half::Commits { ends, .. } => Some(later_lines(view, asking, changed, ends, args)?),
-        Half::NotAsked { .. } | Half::Folder(_) => None,
+        Half::Folder(folder) => Some(folder_lines_of(folder, &changed.diff)),
+        Half::NotAsked { .. } => None,
     };
     Ok((reach_of(half), lines))
 }
