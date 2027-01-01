@@ -98,6 +98,7 @@ fn users(list: Vec<Affected>) -> Vec<User> {
         .map(|a| User {
             address: a.address,
             direct: a.direct,
+            through: a.through,
         })
         .collect()
 }

@@ -60,9 +60,13 @@ pub(crate) fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> Fol
         let unknown: Vec<DefId> = unknown.into_iter().collect();
         let back = walk_back(places, &starts_ids, &unknown, &gone);
         for (cause, found) in back.under {
+            let before = &back.through[&cause];
             let mut definitions: Vec<Affected> = found
                 .into_iter()
-                .filter_map(|(d, direct)| affected(w, places, d, direct))
+                .filter_map(|(d, direct)| {
+                    let through = before.get(&d).and_then(|&b| here_of(w, places, b));
+                    affected(w, places, d, direct, through)
+                })
                 .collect();
             definitions.sort_by(|x, y| x.address.cmp(&y.address));
             causes.push(Cause {
@@ -75,7 +79,7 @@ pub(crate) fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> Fol
         unattributed.extend(
             back.apart
                 .into_iter()
-                .filter_map(|d| affected(w, places, d, false)),
+                .filter_map(|d| affected(w, places, d, false, None)),
         );
     }
     unspoken.extend(members);
@@ -97,8 +101,15 @@ pub(crate) fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> Fol
 }
 
 /// The definition `d` of `places`, listed by the walk, written at its address in the
-/// folder, from HEAD's address when that differs; none when the folder removed it.
-fn affected(w: &Worktree, places: &Places, d: DefId, direct: bool) -> Option<Affected> {
+/// folder, from HEAD's address when that differs, reached `through` the folder's address
+/// of the definition before it; none when the folder removed it.
+fn affected(
+    w: &Worktree,
+    places: &Places,
+    d: DefId,
+    direct: bool,
+    through: Option<String>,
+) -> Option<Affected> {
     let head = &places.defs[d as usize].address;
     let here = w.here(head)?;
     Some(Affected {
@@ -107,7 +118,14 @@ fn affected(w: &Worktree, places: &Places, d: DefId, direct: bool) -> Option<Aff
         address: here,
         direct,
         resolves_differently: false,
+        through,
     })
+}
+
+/// The folder's address of the definition `d` of `places`; none when the folder removed
+/// it.
+fn here_of(w: &Worktree, places: &Places, d: DefId) -> Option<String> {
+    w.here(&places.defs[d as usize].address)
 }
 
 /// The definitions of the folder the answer cannot speak for, by address, before the

@@ -29,6 +29,9 @@ pub struct Affected {
     /// Unattributed only: the kinds of its names differ between the two ends (see
     /// [`through_dependency`]). Always false under a cause.
     pub resolves_differently: bool,
+    /// Under a cause: the address at the second commit of the definition before it on
+    /// the way from the cause (see [`through_dependency`]). None when unattributed.
+    pub through: Option<String>,
 }
 
 /// A changed or added definition and the definitions changed through it.
@@ -87,6 +90,11 @@ struct Pair {
 /// then hidden, at `a` is not the one at `b`. The two definitions of a pair have the
 /// same text up to renames, so their names line up; sequences of different lengths
 /// differ.
+///
+/// A definition under a cause has the definition before it: going out from the cause one
+/// step at a time over the definitions under it, a definition first reached at step `k`
+/// has before it one of step `k - 1` that it uses and that is no module (the cause at
+/// step 0), of several the one with the smaller address at `b`.
 pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Through {
     let causes: BTreeSet<&str> = diff
         .changed
@@ -110,7 +118,7 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
         .filter(|p| !is_cause(p.to) && after[p.to as usize] != before[p.from as usize])
         .map(|p| (p.to, p))
         .collect();
-    let entry = |p: &Pair, direct: bool| {
+    let entry = |p: &Pair, direct: bool, through: Option<String>| {
         let address = &b.graph.defs[p.to as usize].address;
         let from = &a.graph.defs[p.from as usize].address;
         Affected {
@@ -119,9 +127,10 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
             direct,
             guess: p.guess,
             resolves_differently: false,
+            through,
         }
     };
-    let mut under: BTreeMap<&str, Vec<Affected>> = BTreeMap::new();
+    let mut found_under: BTreeMap<DefId, Vec<(DefId, bool)>> = BTreeMap::new();
     let mut unattributed = Vec::new();
     for (&d, pair) in &affected {
         let found = causes_of(&b.graph, d, &is_cause, &|t| affected.contains_key(&t));
@@ -138,13 +147,24 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
             };
             unattributed.push(Affected {
                 resolves_differently: kinds(a, pair.from) != kinds(b, pair.to),
-                ..entry(pair, false)
+                ..entry(pair, false, None)
             });
         }
         for (cause, direct) in found {
-            let cause = b.graph.defs[cause as usize].address.as_str();
-            under.entry(cause).or_default().push(entry(pair, direct));
+            found_under.entry(cause).or_default().push((d, direct));
         }
+    }
+    let mut under: BTreeMap<&str, Vec<Affected>> = BTreeMap::new();
+    for (cause, found) in found_under {
+        let before = befores(&b.graph, cause, &found);
+        let definitions = found.into_iter().map(|(d, direct)| {
+            let through = before
+                .get(&d)
+                .map(|&t| b.graph.defs[t as usize].address.clone());
+            entry(&affected[&d], direct, through)
+        });
+        let cause = b.graph.defs[cause as usize].address.as_str();
+        under.entry(cause).or_default().extend(definitions);
     }
     let mut causes: Vec<Cause> = under
         .into_iter()
@@ -204,6 +224,41 @@ fn pairs(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Vec<Pair> {
         }
     }
     out
+}
+
+/// Each definition of `found`, those under `cause`, with the definition before it: level
+/// by level from `cause` over `found`, a definition first reached at a level has before
+/// it the definition of the level before with the smaller address among those it uses
+/// that are no module.
+fn befores(graph: &Graph, cause: DefId, found: &[(DefId, bool)]) -> BTreeMap<DefId, DefId> {
+    let address = |d: DefId| graph.defs[d as usize].address.as_bytes();
+    let mut before: BTreeMap<DefId, DefId> = BTreeMap::new();
+    let mut level = BTreeSet::from([cause]);
+    while !level.is_empty() {
+        let mut next: BTreeMap<DefId, DefId> = BTreeMap::new();
+        for &(u, _) in found {
+            if u == cause || before.contains_key(&u) {
+                continue;
+            }
+            let on_level = graph.uses[u as usize]
+                .iter()
+                .copied()
+                .filter(|&t| t != u && level.contains(&t) && graph.defs[t as usize].index != 0);
+            if let Some(best) = on_level.min_by(|&x, &y| address(x).cmp(address(y))) {
+                next.insert(u, best);
+            }
+        }
+        level = next.keys().copied().collect();
+        before.extend(next);
+    }
+    // `causes_of` found `cause` from each of `found` along `uses`, walking through
+    // definitions under `cause` only, so each of them is on a level.
+    debug_assert_eq!(
+        before.len(),
+        found.len(),
+        "a definition under a cause is on no level"
+    );
+    before
 }
 
 /// The causes of `start` in `graph`, each with whether `start` refers to it itself:

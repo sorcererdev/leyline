@@ -814,6 +814,7 @@ fn users(list: &[&str]) -> Vec<User> {
         .map(|s| User {
             address: s.to_string(),
             direct: false,
+            through: None,
         })
         .collect()
 }

@@ -34,15 +34,30 @@ fn back(p: &Places, causes: &[&str], unknown: &[&str], gone: &[&str]) -> Back {
     walk_back(p, &ids(p, causes), &ids(p, unknown), &ids(p, gone))
 }
 
-fn expect(p: &Places, under: &[(&str, &[(&str, bool)])], apart: &[&str]) -> Back {
+/// Definitions under a cause, each with whether it uses the cause itself and the
+/// definition before it.
+type Under<'a> = &'a [(&'a str, bool, &'a str)];
+
+/// A whole `Back`: each cause with the definitions under it.
+fn expect(p: &Places, under: &[(&str, Under)], apart: &[&str]) -> Back {
     Back {
         under: under
             .iter()
             .map(|(cause, found)| {
-                let found = found.iter().map(|(a, d)| (def_id(p, a), *d)).collect();
+                let found = found.iter().map(|(a, d, _)| (def_id(p, a), *d)).collect();
                 (def_id(p, cause), found)
             })
             .collect::<BTreeMap<_, _>>(),
+        through: under
+            .iter()
+            .map(|(cause, found)| {
+                let before = found
+                    .iter()
+                    .map(|(a, _, b)| (def_id(p, a), def_id(p, b)))
+                    .collect();
+                (def_id(p, cause), before)
+            })
+            .collect(),
         apart: ids(p, apart),
     }
 }
@@ -55,7 +70,10 @@ fn users_at_any_remove_are_under_the_cause() {
         back(&p, &["a.py:f"], &[], &[]),
         expect(
             &p,
-            &[("a.py:f", &[("b.py:g", true), ("c.py:h", false)])],
+            &[(
+                "a.py:f",
+                &[("b.py:g", true, "a.py:f"), ("c.py:h", false, "b.py:g")]
+            )],
             &[]
         )
     );
@@ -67,7 +85,7 @@ fn the_walk_stops_at_another_cause() {
     let p = places_all(&tree, &chain_index(&tree));
     assert_eq!(
         back(&p, &["a.py:f", "b.py:g"], &[], &[]),
-        expect(&p, &[("b.py:g", &[("c.py:h", true)])], &[])
+        expect(&p, &[("b.py:g", &[("c.py:h", true, "b.py:g")])], &[])
     );
 }
 
@@ -91,7 +109,11 @@ fn one_reached_both_ways_is_under_the_cause_only() {
     let p = places_all(&tree, &fake);
     assert_eq!(
         back(&p, &["a.py:f"], &["b.py:g"], &[]),
-        expect(&p, &[("a.py:f", &[("e.py:m", true)])], &["c.py:h"])
+        expect(
+            &p,
+            &[("a.py:f", &[("e.py:m", true, "a.py:f")])],
+            &["c.py:h"]
+        )
     );
 }
 
@@ -115,7 +137,10 @@ fn two_that_use_each_other_end_the_walk() {
         back(&p, &["a.py:f"], &[], &[]),
         expect(
             &p,
-            &[("a.py:f", &[("b.py:g", true), ("c.py:h", false)])],
+            &[(
+                "a.py:f",
+                &[("b.py:g", true, "a.py:f"), ("c.py:h", false, "b.py:g")]
+            )],
             &[]
         )
     );
@@ -132,7 +157,14 @@ fn a_module_is_listed_and_not_walked_from() {
     let p = places_all(&tree, &fake);
     assert_eq!(
         back(&p, &["b.py:g"], &[], &[]),
-        expect(&p, &[("b.py:g", &[("c.py", true), ("c.py:h", true)])], &[])
+        expect(
+            &p,
+            &[(
+                "b.py:g",
+                &[("c.py", true, "b.py:g"), ("c.py:h", true, "b.py:g")]
+            )],
+            &[]
+        )
     );
 }
 
@@ -180,7 +212,7 @@ fn many_unknowns_give_what_each_alone_gives_together() {
     let both = back(&places, &["a.py:f"], &["b.py:g", "d.py:k"], &[]);
     let expected = expect(
         &places,
-        &[("a.py:f", &[("p.py:p", true)])],
+        &[("a.py:f", &[("p.py:p", true, "a.py:f")])],
         &["c.py:h", "e.py:m", "n.py:n", "q.py:q"],
     );
     assert_eq!(both, expected);
@@ -257,4 +289,91 @@ fn reached_back_is_what_walk_back_reaches_from_unknown() {
     let unknown = ["b.py:g", "d.py:k"];
     let apart: BTreeSet<DefId> = back(&p, &[], &unknown, &[]).apart.into_iter().collect();
     assert_eq!(reached(&p, &unknown, &unknown), apart);
+}
+
+/// The tree "Chains": `m1`, `m2` and `q` call `c`, `top` calls `m1` and `m2`, `p` calls
+/// `q` and `q` calls `p`.
+const CHAINS: &str = "\
+def c():
+    return 1
+
+def m1():
+    return c()
+
+def m2():
+    return c()
+
+def top():
+    return m1() + m2()
+
+def p():
+    return q()
+
+def q():
+    return p() + c()
+";
+
+/// The index of a tree with "Chains" as `c.py`: each call of `c`, `m1`, `m2`, `p` and `q`
+/// refers to it. The first leaf of a name is its own definition, but for `q`, which `p`
+/// calls before it is defined.
+fn chains_index(tree: &[(&str, &str)]) -> FakeIndex {
+    FakeIndex::new(python(), tree)
+        .refer(At("c.py", "c", 2), "c.py:c")
+        .refer(At("c.py", "c", 3), "c.py:c")
+        .refer(At("c.py", "m1", 2), "c.py:m1")
+        .refer(At("c.py", "m2", 2), "c.py:m2")
+        .refer(At("c.py", "q", 1), "c.py:q")
+        .refer(At("c.py", "p", 2), "c.py:p")
+        .refer(At("c.py", "c", 4), "c.py:c")
+}
+
+#[test]
+fn the_walk_back_keeps_the_definition_before() {
+    let tree = [("c.py", CHAINS)];
+    let p = places_all(&tree, &chains_index(&tree));
+    let found = back(&p, &["c.py:c"], &[], &[]);
+    let c = def_id(&p, "c.py:c");
+    let expected: BTreeMap<DefId, DefId> = [
+        ("c.py:m1", "c.py:c"),
+        ("c.py:m2", "c.py:c"),
+        ("c.py:q", "c.py:c"),
+        ("c.py:top", "c.py:m1"),
+        ("c.py:p", "c.py:q"),
+    ]
+    .iter()
+    .map(|(d, before)| (def_id(&p, d), def_id(&p, before)))
+    .collect();
+    assert_eq!(found.through, BTreeMap::from([(c, expected)]));
+}
+
+#[test]
+fn the_keys_of_through_are_the_definitions_found() {
+    let tree = [("c.py", CHAINS)];
+    let p = places_all(&tree, &chains_index(&tree));
+    let found = back(&p, &["c.py:c"], &[], &[]);
+    assert!(!found.under.is_empty());
+    assert!(found.through.keys().eq(found.under.keys()));
+    for (cause, under) in &found.under {
+        let listed: BTreeSet<DefId> = under.iter().map(|(d, _)| *d).collect();
+        let keys: BTreeSet<DefId> = found.through[cause].keys().copied().collect();
+        assert_eq!(keys, listed);
+    }
+}
+
+#[test]
+fn a_module_is_before_nothing() {
+    // `c.py` calls `c` at its top level, and `n` refers to the module `c.py`.
+    let c = format!("{CHAINS}\nc()\n");
+    let e = "def n():\n    return c\n";
+    let tree = [("c.py", c.as_str()), ("e.py", e)];
+    let fake = chains_index(&tree)
+        .refer(At("c.py", "c", 5), "c.py:c")
+        .refer(At("e.py", "c", 1), "c.py");
+    let p = places_all(&tree, &fake);
+    let found = back(&p, &["c.py:c"], &[], &[]);
+    let (cause, module) = (def_id(&p, "c.py:c"), def_id(&p, "c.py"));
+    let through = &found.through[&cause];
+    assert_eq!(through.get(&module), Some(&cause));
+    assert!(!through.values().any(|&before| before == module));
+    assert!(!through.contains_key(&def_id(&p, "e.py:n")));
 }

@@ -108,6 +108,8 @@ pub struct User {
     pub address: String,
     /// It uses the cause itself, not only through others.
     pub direct: bool,
+    /// The address at `B` of the definition before it on the way from the cause.
+    pub through: Option<String>,
 }
 
 /// One language's entry of the dependency half.

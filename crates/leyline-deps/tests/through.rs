@@ -219,14 +219,15 @@ fn deps(
 }
 
 /// An affected definition whose address did not change, paired with certainty, whose
-/// names resolve alike at the two ends.
-fn at(address: &str, direct: bool) -> Affected {
+/// names resolve alike at the two ends, reached through the definition at `through`.
+fn at(address: &str, direct: bool, through: Option<&str>) -> Affected {
     Affected {
         address: address.to_string(),
         from: None,
         direct,
         guess: None,
         resolves_differently: false,
+        through: through.map(str::to_string),
     }
 }
 
@@ -234,7 +235,7 @@ fn at(address: &str, direct: bool) -> Affected {
 fn differently(address: &str) -> Affected {
     Affected {
         resolves_differently: true,
-        ..at(address, false)
+        ..at(address, false, None)
     }
 }
 
@@ -279,7 +280,7 @@ fn a_caller_in_an_unchanged_file_is_listed_with_its_cause() {
         r.through,
         Through {
             total: 1,
-            causes: vec![cause("a.py:f", vec![at("b.py:g", true)])],
+            causes: vec![cause("a.py:f", vec![at("b.py:g", true, Some("a.py:f"))])],
             unattributed: Vec::new(),
         }
     );
@@ -307,7 +308,10 @@ fn a_cause_two_steps_away() {
             total: 2,
             causes: vec![cause(
                 "a.py:f",
-                vec![at("b.py:g", true), at("c.py:h", false)]
+                vec![
+                    at("b.py:g", true, Some("a.py:f")),
+                    at("c.py:h", false, Some("b.py:g"))
+                ]
             )],
             unattributed: Vec::new(),
         }
@@ -340,8 +344,14 @@ fn two_causes_count_under_each_and_once_in_total() {
         Through {
             total: 2,
             causes: vec![
-                cause("a.py:f1", vec![at("b.py:g", true), at("b.py:h", true)]),
-                cause("a.py:f2", vec![at("b.py:g", true)]),
+                cause(
+                    "a.py:f1",
+                    vec![
+                        at("b.py:g", true, Some("a.py:f1")),
+                        at("b.py:h", true, Some("a.py:f1"))
+                    ]
+                ),
+                cause("a.py:f2", vec![at("b.py:g", true, Some("a.py:f2"))]),
             ],
             unattributed: Vec::new(),
         }
@@ -375,7 +385,7 @@ fn a_new_definition_is_a_cause() {
         r.through,
         Through {
             total: 1,
-            causes: vec![cause("c.py:f", vec![at("b.py:g", true)])],
+            causes: vec![cause("c.py:f", vec![at("b.py:g", true, Some("c.py:f"))])],
             unattributed: Vec::new(),
         }
     );
@@ -477,7 +487,7 @@ fn a_rename_lists_nothing_with_a_reference_left_unresolved() {
         Through {
             total: 1,
             causes: Vec::new(),
-            unattributed: vec![at("b.py:k", false)],
+            unattributed: vec![at("b.py:k", false, None)],
         }
     );
 }
@@ -516,7 +526,7 @@ fn an_unchanged_file_with_a_name_spelled_like_a_renamed_one_lists_nothing() {
         Through {
             total: 1,
             causes: Vec::new(),
-            unattributed: vec![at("c.py:h", false)],
+            unattributed: vec![at("c.py:h", false, None)],
         }
     );
 }
@@ -656,7 +666,7 @@ fn a_changed_definition_is_not_listed_as_affected() {
         r.through,
         Through {
             total: 1,
-            causes: vec![cause("b.py:g", vec![at("c.py:h", true)])],
+            causes: vec![cause("b.py:g", vec![at("c.py:h", true, Some("b.py:g"))])],
             unattributed: Vec::new(),
         }
     );
@@ -691,7 +701,7 @@ fn a_moved_definition_can_also_be_affected() {
                 "a.py:f",
                 vec![Affected {
                     from: Some("b.py:g".to_string()),
-                    ..at("d.py:g", true)
+                    ..at("d.py:g", true, Some("a.py:f"))
                 }]
             )],
             unattributed: Vec::new(),
@@ -768,6 +778,7 @@ fn a_guessed_pair_carries_its_score() {
                     direct: true,
                     guess,
                     resolves_differently: false,
+                    through: Some("pkg/util.py:check".to_string()),
                 }]
             )],
             unattributed: Vec::new(),
@@ -852,7 +863,10 @@ fn a_class_that_gains_a_method_and_whose_base_was_edited_is_listed_under_the_bas
             total: 2,
             causes: vec![cause(
                 "a.py:Base",
-                vec![at("a.py:Shape", true), at("b.py:make", false)]
+                vec![
+                    at("a.py:Shape", true, Some("a.py:Base")),
+                    at("b.py:make", false, Some("a.py:Shape"))
+                ]
             )],
             unattributed: Vec::new(),
         }
@@ -936,7 +950,7 @@ fn a_use_that_resolves_elsewhere_after_an_import_change_is_listed() {
         Through {
             total: 1,
             causes: Vec::new(),
-            unattributed: vec![at("c.py:g", false)],
+            unattributed: vec![at("c.py:g", false, None)],
         }
     );
     // `b.py:f` changed too: it is the cause.
@@ -946,7 +960,7 @@ fn a_use_that_resolves_elsewhere_after_an_import_change_is_listed() {
         r.through,
         Through {
             total: 1,
-            causes: vec![cause("b.py:f", vec![at("c.py:g", true)])],
+            causes: vec![cause("b.py:f", vec![at("c.py:g", true, Some("b.py:f"))])],
             unattributed: Vec::new(),
         }
     );
@@ -1008,7 +1022,7 @@ fn a_changed_module_is_no_cause_beside_the_definition_that_affected() {
         r.through,
         Through {
             total: 1,
-            causes: vec![cause("a.py:f", vec![at("b.py:g", true)])],
+            causes: vec![cause("a.py:f", vec![at("b.py:g", true, Some("a.py:f"))])],
             unattributed: Vec::new(),
         }
     );
@@ -1125,8 +1139,151 @@ fn a_recovered_name_carries_a_change() {
         r.through,
         Through {
             total: 1,
-            causes: vec![cause("pkg/_a.py:beta", vec![at("b.py:g", true)])],
+            causes: vec![cause(
+                "pkg/_a.py:beta",
+                vec![at("b.py:g", true, Some("pkg/_a.py:beta"))]
+            )],
             unattributed: Vec::new(),
         }
     );
+}
+
+/// The tree "Chains": `m1`, `m2` and `q` call `c`, `top` calls `m1` and `m2`, `p` calls
+/// `q` and `q` calls `p`.
+const CHAINS: &str = "\
+def c():
+    return 1
+
+def m1():
+    return c()
+
+def m2():
+    return c()
+
+def top():
+    return m1() + m2()
+
+def p():
+    return q()
+
+def q():
+    return p() + c()
+";
+
+/// Each call of the tree "Chains". The first leaf of a name is its own definition, but
+/// for `q`, which `p` calls before it is defined.
+const CHAINS_REFS: [Ref; 7] = [
+    ("c.py", "c", 2, "c.py:c"),
+    ("c.py", "c", 3, "c.py:c"),
+    ("c.py", "m1", 2, "c.py:m1"),
+    ("c.py", "m2", 2, "c.py:m2"),
+    ("c.py", "q", 1, "c.py:q"),
+    ("c.py", "p", 2, "c.py:p"),
+    ("c.py", "c", 4, "c.py:c"),
+];
+
+/// The tree "Chains" in two commits that differ only in what `c` returns.
+fn chains() -> Through {
+    let edited = CHAINS.replace("return 1", "return 2");
+    run(
+        &Tree {
+            files: &[("c.py", CHAINS)],
+            refs: &CHAINS_REFS,
+        },
+        &Tree {
+            files: &[("c.py", &edited)],
+            refs: &CHAINS_REFS,
+        },
+    )
+    .through
+}
+
+/// Each definition under `cause` with the address of the one before it.
+fn befores(cause: &Cause) -> std::collections::BTreeMap<&str, Option<&str>> {
+    cause
+        .definitions
+        .iter()
+        .map(|d| (d.address.as_str(), d.through.as_deref()))
+        .collect()
+}
+
+#[test]
+fn each_definition_reached_names_the_one_before_it() {
+    let through = chains();
+    assert_eq!(through.causes.len(), 1, "{through:?}");
+    assert_eq!(through.causes[0].cause, "c.py:c");
+    assert_eq!(
+        befores(&through.causes[0]),
+        [
+            ("c.py:m1", Some("c.py:c")),
+            ("c.py:m2", Some("c.py:c")),
+            ("c.py:p", Some("c.py:q")),
+            ("c.py:q", Some("c.py:c")),
+            ("c.py:top", Some("c.py:m1")),
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn following_the_one_before_ends_at_the_cause() {
+    let through = chains();
+    assert!(!through.causes.is_empty());
+    for cause in &through.causes {
+        let before = befores(cause);
+        for &start in before.keys() {
+            let mut at = start;
+            let mut steps = 0;
+            while at != cause.cause {
+                at = before[at].unwrap_or_else(|| panic!("{at} names none"));
+                steps += 1;
+                assert!(
+                    steps <= cause.definitions.len(),
+                    "{start} loops: {before:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_definition_on_the_way_is_under_the_same_cause() {
+    let through = chains();
+    assert!(!through.causes.is_empty());
+    for cause in &through.causes {
+        let before = befores(cause);
+        for (d, b) in &before {
+            let b = b.unwrap_or_else(|| panic!("{d} names none"));
+            assert!(
+                b == cause.cause || before.contains_key(b),
+                "{d} is reached through {b}, not under {}",
+                cause.cause
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unattributed_definition_names_none() {
+    // At the second commit no call of `c` resolves: nothing is under a cause.
+    let edited = CHAINS.replace("return 1", "return 2");
+    let refs_b: Vec<Ref> = CHAINS_REFS
+        .into_iter()
+        .filter(|r| r.3 != "c.py:c")
+        .collect();
+    let through = run(
+        &Tree {
+            files: &[("c.py", CHAINS)],
+            refs: &CHAINS_REFS,
+        },
+        &Tree {
+            files: &[("c.py", &edited)],
+            refs: &refs_b,
+        },
+    )
+    .through;
+    assert!(!through.unattributed.is_empty(), "{through:?}");
+    for d in &through.unattributed {
+        assert_eq!(d.through, None, "{d:?}");
+    }
 }

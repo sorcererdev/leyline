@@ -233,5 +233,6 @@ pub fn user(address: &str, direct: bool) -> User {
     User {
         address: address.to_string(),
         direct,
+        through: None,
     }
 }

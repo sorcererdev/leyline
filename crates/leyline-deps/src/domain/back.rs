@@ -16,6 +16,9 @@ pub struct Back {
     /// For each cause that reached something: the definitions reached from it, in id
     /// order, each with whether it uses the cause itself.
     pub under: BTreeMap<DefId, Vec<(DefId, bool)>>,
+    /// For each cause of `under`: each definition listed under it, with the definition
+    /// before it on the way from the cause (see [`walk_back`]).
+    pub through: BTreeMap<DefId, BTreeMap<DefId, DefId>>,
     /// The definitions reached from `unknown` and from no cause, in id order.
     pub apart: Vec<DefId>,
 }
@@ -33,15 +36,22 @@ pub struct Back {
 /// definition reached listed once under it, with whether it uses the cause itself. The
 /// same walk, from every definition of `unknown` that is no module at once, gives
 /// `apart`: what those reach and no cause does.
+///
+/// Each definition listed under a cause has in `through` the definition before it: going
+/// out from the cause one step at a time over what the walk from it reached, a definition
+/// first reached at step `k` has before it one of step `k - 1` that it uses and that is
+/// no module (the cause at step 0), of several the one with the smaller address.
 pub fn walk_back(places: &Places, causes: &[DefId], unknown: &[DefId], gone: &[DefId]) -> Back {
     let users = users(places);
     let barred: BTreeSet<DefId> = causes.iter().chain(unknown).chain(gone).copied().collect();
     let mut under = BTreeMap::new();
+    let mut through = BTreeMap::new();
     let mut by_a_cause = BTreeSet::new();
     for &cause in causes {
         let found = reach(places, &users, &barred, &[cause]);
         if !found.is_empty() {
             by_a_cause.extend(found.keys().copied());
+            through.insert(cause, befores(places, &users, cause, &found));
             under.insert(cause, found.into_iter().collect());
         }
     }
@@ -51,7 +61,11 @@ pub fn walk_back(places: &Places, causes: &[DefId], unknown: &[DefId], gone: &[D
         .into_keys()
         .filter(|d| !by_a_cause.contains(d))
         .collect();
-    Back { under, apart }
+    Back {
+        under,
+        through,
+        apart,
+    }
 }
 
 /// The definitions that use those of `starts`, at any remove, by the edges of
@@ -76,6 +90,46 @@ fn users(places: &Places) -> BTreeMap<DefId, BTreeSet<DefId>> {
         }
     }
     users
+}
+
+/// Each definition of `found`, what [`reach`] found from `cause`, with the definition
+/// before it: level by level from `cause` over `found`, a definition first reached at a
+/// level has before it the definition of the level before with the smaller address
+/// among those it uses that are no module.
+fn befores(
+    places: &Places,
+    users: &BTreeMap<DefId, BTreeSet<DefId>>,
+    cause: DefId,
+    found: &BTreeMap<DefId, bool>,
+) -> BTreeMap<DefId, DefId> {
+    let is_module = |d: DefId| places.defs[d as usize].container.is_none();
+    let address = |d: DefId| places.defs[d as usize].address.as_bytes();
+    let mut before = BTreeMap::new();
+    let mut level = vec![cause];
+    while !level.is_empty() {
+        let mut next: BTreeMap<DefId, DefId> = BTreeMap::new();
+        for &d in level.iter().filter(|&&d| !is_module(d)) {
+            for &u in users.get(&d).into_iter().flatten() {
+                if !found.contains_key(&u) || u == cause || before.contains_key(&u) {
+                    continue;
+                }
+                let best = next.entry(u).or_insert(d);
+                if address(d) < address(*best) {
+                    *best = d;
+                }
+            }
+        }
+        level = next.keys().copied().collect();
+        before.extend(next);
+    }
+    // `reach` went over the same edges from `cause`, so every definition it found is on a
+    // level.
+    debug_assert_eq!(
+        before.len(),
+        found.len(),
+        "a definition found is on no level"
+    );
+    before
 }
 
 /// Breadth first from `starts`, along `users`, each definition reached once, with whether
