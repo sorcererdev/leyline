@@ -16,6 +16,7 @@ pub struct Language {
     files: GlobSet,
     data: [u8; 32],
     deps: Option<&'static str>,
+    calls: Option<&'static str>,
     setup: Option<&'static str>,
     setup_files: &'static [(&'static str, &'static str)],
     test_paths: Vec<String>,
@@ -38,6 +39,12 @@ impl Language {
     /// knows about the language. Not part of [`Language::data_fingerprint`].
     pub fn deps_toml(&self) -> Option<&'static str> {
         self.deps
+    }
+
+    /// The text of the language's `calls.scm`, if it has one: a query whose capture
+    /// `callee` is the name a call calls. Not part of [`Language::data_fingerprint`].
+    pub fn calls_scm(&self) -> Option<&'static str> {
+        self.calls
     }
 
     /// The text of the language's `setup.toml`, if it has one: how `leyline setup`
@@ -81,6 +88,7 @@ impl Language {
             files: self.files.clone(),
             data: self.data,
             deps: self.deps,
+            calls: self.calls,
             setup: self.setup,
             setup_files: self.setup_files,
             test_paths: self.test_paths.clone(),
@@ -94,6 +102,7 @@ struct Entry {
     config_toml: &'static str,
     tags_scm: &'static str,
     deps_toml: Option<&'static str>,
+    calls: Option<&'static str>,
     setup_toml: Option<&'static str>,
     setup_files: &'static [(&'static str, &'static str)],
     likeness_toml: Option<&'static str>,
@@ -107,6 +116,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/haskell/language.toml"),
             tags_scm: include_str!("../../../../languages/haskell/tags.scm"),
             deps_toml: None,
+            calls: None,
             setup_toml: None,
             setup_files: &[],
             likeness_toml: Some(include_str!("../../../../languages/haskell/likeness.toml")),
@@ -119,6 +129,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/javascript/language.toml"),
             tags_scm: include_str!("../../../../languages/javascript/tags.scm"),
             deps_toml: None,
+            calls: None,
             setup_toml: None,
             setup_files: &[],
             likeness_toml: Some(include_str!(
@@ -133,6 +144,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/json/language.toml"),
             tags_scm: include_str!("../../../../languages/json/tags.scm"),
             deps_toml: None,
+            calls: None,
             setup_toml: None,
             setup_files: &[],
             likeness_toml: None,
@@ -147,6 +159,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/markdown/language.toml"),
             tags_scm: include_str!("../../../../languages/markdown/tags.scm"),
             deps_toml: None,
+            calls: None,
             setup_toml: None,
             setup_files: &[],
             likeness_toml: None,
@@ -159,6 +172,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/python/language.toml"),
             tags_scm: include_str!("../../../../languages/python/tags.scm"),
             deps_toml: Some(include_str!("../../../../languages/python/deps.toml")),
+            calls: Some(include_str!("../../../../languages/python/calls.scm")),
             setup_toml: Some(include_str!("../../../../languages/python/setup.toml")),
             setup_files: &[
                 (
@@ -180,6 +194,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/rust/language.toml"),
             tags_scm: include_str!("../../../../languages/rust/tags.scm"),
             deps_toml: None,
+            calls: None,
             setup_toml: None,
             setup_files: &[],
             likeness_toml: Some(include_str!("../../../../languages/rust/likeness.toml")),
@@ -192,6 +207,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/toml/language.toml"),
             tags_scm: include_str!("../../../../languages/toml/tags.scm"),
             deps_toml: None,
+            calls: None,
             setup_toml: None,
             setup_files: &[],
             likeness_toml: None,
@@ -206,6 +222,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/tsx/language.toml"),
             tags_scm: include_str!("../../../../languages/typescript/tags.scm"),
             deps_toml: None,
+            calls: None,
             setup_toml: None,
             setup_files: &[],
             likeness_toml: Some(include_str!(
@@ -220,6 +237,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../../languages/typescript/language.toml"),
             tags_scm: include_str!("../../../../languages/typescript/tags.scm"),
             deps_toml: None,
+            calls: None,
             setup_toml: None,
             setup_files: &[],
             likeness_toml: Some(include_str!(
@@ -235,6 +253,7 @@ struct Files<'a> {
     config_toml: &'a str,
     tags_scm: &'a str,
     deps: Option<&'static str>,
+    calls: Option<&'static str>,
     setup: Option<&'static str>,
     setup_files: &'static [(&'static str, &'static str)],
     likeness_toml: Option<&'a str>,
@@ -253,6 +272,7 @@ fn build(name: &'static str, files: Files) -> Language {
         config_toml,
         tags_scm,
         deps,
+        calls,
         setup,
         setup_files,
         likeness_toml,
@@ -287,6 +307,7 @@ fn build(name: &'static str, files: Files) -> Language {
         files,
         data: data.finalize().into(),
         deps,
+        calls,
         setup,
         setup_files,
         test_paths,
@@ -317,6 +338,7 @@ pub fn for_test(
         config_toml,
         tags_scm,
         deps: None,
+        calls: None,
         setup: None,
         setup_files: &[],
         likeness_toml: None,
@@ -336,6 +358,7 @@ pub fn all() -> &'static [Language] {
                     config_toml: e.config_toml,
                     tags_scm: e.tags_scm,
                     deps: e.deps_toml,
+                    calls: e.calls,
                     setup: e.setup_toml,
                     setup_files: e.setup_files,
                     likeness_toml: e.likeness_toml,

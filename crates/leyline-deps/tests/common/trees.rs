@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use sorcerer_leyline_deps::testing::FakeIndex;
 use sorcerer_leyline_deps::{
-    Columns, Graph, Index, NotCovered, Places, Positions, TreeFile, graph, places, positions,
+    Columns, Graph, Index, NotCovered, Places, Positions, Rules, TreeFile, graph, places, positions,
 };
 use sorcerer_leyline_lang::adapters::testing::ready;
 use sorcerer_leyline_lang::{Budget, ParsedFile, parse_file};
@@ -76,4 +76,13 @@ pub fn graph_and_places(
 pub fn places_all(tree: &[(&str, &str)], fake: &FakeIndex) -> Places {
     let read: Vec<&str> = tree.iter().map(|(p, _)| *p).collect();
     graph_and_places(tree, fake, &read, &[], &[]).1
+}
+
+/// The table of all of `tree`, the graph and the table built by `rules`.
+pub fn places_with(tree: &[(&str, &str)], fake: &FakeIndex, rules: Rules) -> Places {
+    let read: Vec<&str> = tree.iter().map(|(p, _)| *p).collect();
+    let parsed = parse_read(tree, &read);
+    let files = tree_files(&parsed);
+    let g = graph(&files, &positions_of(&fake.index(), tree), rules).expect("unlimited");
+    places(&files, &g, rules, &[], &[]).expect("unlimited")
 }

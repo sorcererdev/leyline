@@ -1,6 +1,6 @@
 //! The Python language, its module rule, and the lists of node kinds its data file states.
 
-use sorcerer_leyline_deps::{ModuleRule, Rules};
+use sorcerer_leyline_deps::{ModuleRule, Rules, config_of};
 use sorcerer_leyline_lang::Language;
 
 pub fn python() -> &'static Language {
@@ -76,5 +76,10 @@ pub fn rules() -> Rules<'static> {
         level,
         module_field: "module_name",
         name_field: "name",
+        calls: python().calls_scm(),
+        bases: config_of(python())
+            .expect("python gives a deps.toml")
+            .bases
+            .as_deref(),
     }
 }

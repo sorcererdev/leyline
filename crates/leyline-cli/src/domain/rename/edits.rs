@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use sorcerer_leyline_deps::domain::bases::{Base, bases_of};
 use sorcerer_leyline_deps::domain::config::{DepsConfig, check_queries};
 use sorcerer_leyline_deps::domain::exports::top_level_binding;
 use sorcerer_leyline_deps::domain::graph::{DefId, Use};
@@ -20,7 +21,7 @@ use sorcerer_leyline_lang::domain::parsed::{ImportStatement, Imported, ParsedFil
 use sorcerer_leyline_lang::domain::ready::Ready;
 use sorcerer_leyline_lang::domain::registry::Language;
 
-use crate::domain::rename::family::{self, Base};
+use crate::domain::rename::family;
 
 /// A range of a file of the tree, by the file's index in its files.
 type InFile = (usize, Range<usize>);
@@ -172,7 +173,7 @@ impl<'a> Tree<'a> {
                 None => Vec::new(),
             });
             bases.push(match &config.bases {
-                Some(query) => family::bases_of(file, query).map_err(|_| path.clone())?,
+                Some(query) => bases_of(file, query).map_err(|_| path.clone())?,
                 None => Vec::new(),
             });
         }

@@ -182,6 +182,12 @@ pub struct Rules<'a> {
     pub module_field: &'a str,
     /// The field of an import statement that holds each imported name.
     pub name_field: &'a str,
+    /// A query whose capture `callee` is the name a call calls (`calls.scm`), if the
+    /// language gives one.
+    pub calls: Option<&'a str>,
+    /// A query of the bases each class names (`bases` of `deps.toml`), if the language
+    /// gives one.
+    pub bases: Option<&'a str>,
 }
 
 impl Rules<'_> {
@@ -307,6 +313,8 @@ fn build<'a>(
         level: _,
         module_field: _,
         name_field: _,
+        calls: _,
+        bases: _,
     } = rules;
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&f| files[f].path);

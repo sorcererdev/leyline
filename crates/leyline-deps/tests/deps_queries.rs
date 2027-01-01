@@ -14,7 +14,9 @@ fn every_language_s_deps_queries_compile_for_its_grammar() {
         };
         // A panic here names `languages/<name>/deps.toml: <key>: …`.
         check_queries(testing::ready(language.name));
-        checked += usize::from(config.exports.is_some()) + usize::from(config.bases.is_some());
+        checked += usize::from(config.exports.is_some())
+            + usize::from(config.bases.is_some())
+            + usize::from(language.calls_scm().is_some());
     }
     assert!(checked > 0, "no language gives a query to check");
 }

@@ -12,13 +12,14 @@ use super::graph::{
     DefId, Graph, Rules, TreeFile, Use, after_separator, alias_pairs, without_ordinal,
 };
 use super::index::IndexError;
+use super::kinds::{Kind, kinds_of};
 use super::positions::{Reader, put, put_str};
 use super::tree::NotCovered;
 
 /// The first byte of an encoding of [`Places`]: which encoding it is. A kept table is
 /// read without deriving it again, so this moves with any change to what the graph or
 /// the table compute for the same files, not only with a change to the encoding.
-pub const PLACES_VERSION: u32 = 1;
+pub const PLACES_VERSION: u32 = 2;
 
 /// A text of [`Places::texts`].
 pub type TextId = u32;
@@ -83,6 +84,9 @@ pub struct PlacedName {
     /// that separator starts, if there is one.
     pub follows: Option<u32>,
     pub what: Settled,
+    /// [`Kind::Import`] when `what` is [`Settled::Binds`], else what [`kinds_of`] says
+    /// at `start`, else [`Kind::Other`].
+    pub kind: Kind,
 }
 
 /// What a name is.
@@ -144,7 +148,6 @@ pub fn places(
     not_covered: &[NotCovered],
     unread: &[String],
 ) -> Result<Places, OverBudget> {
-    let separator = rules.separator.as_bytes();
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&f| files[f].path);
     // The index by path of each file, by its index among the files given.
@@ -163,9 +166,9 @@ pub fn places(
         &by_path,
         &places_files,
         found,
-        separator,
+        rules,
         &mut texts,
-    );
+    )?;
     let mut unread = unread.to_vec();
     unread.sort();
     Ok(Places {
@@ -301,19 +304,22 @@ fn names_on_no_name(
     }
 }
 
-/// The table's names: each file's, in path order, with their lines and what they follow.
+/// The table's names: each file's, in path order, with their lines, what they follow
+/// and their kinds, by `rules`.
 fn name_table(
     files: &[TreeFile],
     order: &[usize],
     by_path: &[u32],
     places_files: &[PlacesFile],
     mut found: Found,
-    separator: &[u8],
+    rules: Rules,
     texts: &mut Texts,
-) -> Vec<PlacedName> {
+) -> Result<Vec<PlacedName>, OverBudget> {
+    let separator = rules.separator.as_bytes();
     let mut names = Vec::new();
     for &f in order {
         let source = files[f].parsed.source();
+        let kinds = kinds_of(files[f].parsed, rules.calls, rules.bases)?;
         let covered = places_files[by_path[f] as usize].not_covered.is_none();
         let mut of_file = std::mem::take(&mut found[f]);
         of_file.sort_by_key(|(range, _, _)| (range.start, range.end));
@@ -336,6 +342,10 @@ fn name_table(
                 _ if !covered => Settled::FileNotCovered,
                 what => what,
             };
+            let kind = match what {
+                Settled::Binds => Kind::Import,
+                _ => kinds.get(&range.start).copied().unwrap_or(Kind::Other),
+            };
             by_end.insert(range.end, names.len() as u32);
             names.push(PlacedName {
                 def,
@@ -345,10 +355,11 @@ fn name_table(
                 bare,
                 follows,
                 what,
+                kind,
             });
         }
     }
-    names
+    Ok(names)
 }
 
 impl Places {
@@ -425,6 +436,12 @@ impl Places {
                 Settled::OnNoName => out.push(7),
                 Settled::FileNotCovered => out.push(8),
             }
+            out.push(match name.kind {
+                Kind::Import => 0,
+                Kind::Call => 1,
+                Kind::Inherits => 2,
+                Kind::Other => 3,
+            });
         }
         put(&mut out, self.unread.len() as u64);
         for path in &self.unread {
@@ -502,18 +519,8 @@ impl Places {
                     return Err(r.error("a name follows a name of another file"));
                 }
             }
-            let what = match r.byte()? {
-                0 => Settled::Binds,
-                1 => Settled::Defs(r.ids(def_count)?),
-                2 => Settled::Local,
-                3 => Settled::Outside { module: r.flag()? },
-                4 => Settled::Unresolved,
-                5 => Settled::TurnedAway(r.ids(def_count)?),
-                6 => Settled::NoDefinitionRead,
-                7 => Settled::OnNoName,
-                8 => Settled::FileNotCovered,
-                tag => return Err(r.error(&format!("no kind of name {tag}"))),
-            };
+            let what = r.settled(def_count)?;
+            let kind = r.kind()?;
             names.push(PlacedName {
                 def,
                 line,
@@ -522,6 +529,7 @@ impl Places {
                 bare,
                 follows,
                 what,
+                kind,
             });
         }
         let mut unread = Vec::new();
@@ -555,6 +563,36 @@ fn put_option(out: &mut Vec<u8>, n: Option<u32>) {
 }
 
 impl Reader<'_> {
+    /// What [`Places::encode`] wrote of what a name is, each definition below
+    /// `def_count`.
+    fn settled(&mut self, def_count: usize) -> Result<Settled, IndexError> {
+        Ok(match self.byte()? {
+            0 => Settled::Binds,
+            1 => Settled::Defs(self.ids(def_count)?),
+            2 => Settled::Local,
+            3 => Settled::Outside {
+                module: self.flag()?,
+            },
+            4 => Settled::Unresolved,
+            5 => Settled::TurnedAway(self.ids(def_count)?),
+            6 => Settled::NoDefinitionRead,
+            7 => Settled::OnNoName,
+            8 => Settled::FileNotCovered,
+            tag => return Err(self.error(&format!("no kind of name {tag}"))),
+        })
+    }
+
+    /// What [`Places::encode`] wrote of the kind of a name.
+    fn kind(&mut self) -> Result<Kind, IndexError> {
+        Ok(match self.byte()? {
+            0 => Kind::Import,
+            1 => Kind::Call,
+            2 => Kind::Inherits,
+            3 => Kind::Other,
+            tag => return Err(self.error(&format!("no kind of use {tag}"))),
+        })
+    }
+
     /// A byte that is 0 or 1.
     fn flag(&mut self) -> Result<bool, IndexError> {
         match self.byte()? {

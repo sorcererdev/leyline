@@ -102,6 +102,14 @@ impl Ready {
             .map_err(|e| e.to_string())
     }
 
+    /// The names of the captures of `query`, in the order the query has them, when it
+    /// compiles for this language's grammar; the error says why it does not.
+    pub fn query_captures(&self, query: &str) -> Result<Vec<String>, String> {
+        tree_sitter::Query::new(&self.compiled.grammar, query)
+            .map(|q| q.capture_names().iter().map(|n| n.to_string()).collect())
+            .map_err(|e| e.to_string())
+    }
+
     /// `query`, compiled for this language's grammar: once for the run, then the same
     /// compiled query for every file and every call. A query that does not compile is a
     /// bug of whoever wrote it, and a panic ([`Ready::check_query`] tells beforehand).

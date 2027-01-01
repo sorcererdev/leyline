@@ -14,7 +14,7 @@ use super::deps::Ask;
 use super::derive::{Files, not_covered_among, parsed, read_files, sources};
 use super::half::half;
 use super::key::keyed;
-use crate::domain::graph::{TreeFile, graph};
+use crate::domain::graph::{Rules, TreeFile, graph};
 use crate::domain::places::{PLACES_VERSION, Places, places};
 use crate::domain::tree::{Kept, TreePlaces};
 use crate::domain::unavailable::Unavailable;
@@ -66,7 +66,10 @@ pub fn places_at<R: Repository, D: DepsStore, W: Workplace, G: Grammars + ?Sized
         .zip(&parsed)
         .map(|((path, _), parsed)| TreeFile { path, parsed })
         .collect();
-    let rules = keyed.config.rules();
+    let rules = Rules {
+        calls: language.calls_scm(),
+        ..keyed.config.rules()
+    };
     let not_covered = not_covered_among(&entry, &files);
     let table = graph(&tree, &entry.positions, rules)
         .and_then(|graph| places(&tree, &graph, rules, &not_covered, &unread));
@@ -87,8 +90,9 @@ pub fn places_at<R: Repository, D: DepsStore, W: Workplace, G: Grammars + ?Sized
 
 /// What a kept table is derived from beside its key, hashed: [`PLACES_VERSION`], each
 /// file read with its blob, the paths of the language's files not read, the file budget,
-/// the language's data fingerprint and its normalization version. Each list after its
-/// count, each path and blob id after its length.
+/// the language's data fingerprint, its normalization version and the bytes of its calls
+/// query (one zero byte when it has none, else a one byte and then the bytes). Each list
+/// after its count, each path, blob id and query after its length.
 fn places_derived(
     files: &[(String, BlobId)],
     unread: &[String],
@@ -115,5 +119,12 @@ fn places_derived(
     put(&options.file_budget_seconds.to_bits().to_le_bytes());
     put(&language.data_fingerprint());
     put(&language.config.normalization_version.to_le_bytes());
+    match language.calls_scm() {
+        None => put(&[0]),
+        Some(calls) => {
+            put(&[1]);
+            put(calls.as_bytes());
+        }
+    }
     hasher.finalize().into()
 }

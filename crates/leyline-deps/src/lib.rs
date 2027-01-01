@@ -24,6 +24,7 @@ pub use domain::graph::{
 pub use domain::index::{
     Columns, Document, Index, IndexError, Occurrence, Relation, byte_range, read_scip,
 };
+pub use domain::kinds::{Kind, kinds_of};
 pub use domain::lists::{
     Elsewhere, Lists, Reach, Unsettled, Why, candidates, reach, reached, target, users, uses,
     wanted_texts, whole, without_ordinals,

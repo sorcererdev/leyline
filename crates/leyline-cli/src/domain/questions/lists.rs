@@ -339,7 +339,7 @@ pub(crate) fn chain_addresses(places: &Places, chain: &[DefId], view: &View) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sorcerer_leyline_deps::{PlacedName, PlacesDef, PlacesFile, Settled};
+    use sorcerer_leyline_deps::{Kind, PlacedName, PlacesDef, PlacesFile, Settled};
 
     fn commit_view() -> View {
         View {
@@ -369,6 +369,7 @@ mod tests {
             bare: true,
             follows: None,
             what,
+            kind: Kind::Other,
         };
         Places {
             texts: vec![String::new()],

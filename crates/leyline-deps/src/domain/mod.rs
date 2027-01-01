@@ -1,9 +1,11 @@
 pub mod back;
+pub mod bases;
 pub mod config;
 pub mod entry;
 pub mod exports;
 pub mod graph;
 pub mod index;
+pub mod kinds;
 pub mod lists;
 pub mod meaning;
 pub mod modules;

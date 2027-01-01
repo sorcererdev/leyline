@@ -8,10 +8,8 @@ use std::ops::Range;
 use sorcerer_leyline_deps::domain::graph::{DefId, Use};
 use sorcerer_leyline_deps::domain::lists::without_ordinals;
 use sorcerer_leyline_deps::domain::positions::{Place, What};
-use sorcerer_leyline_lang::budget::OverBudget;
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::members::container;
-use sorcerer_leyline_lang::domain::parsed::ParsedFile;
 
 use crate::domain::rename::edits::{Refusal, Tree};
 
@@ -24,39 +22,6 @@ fn line_of(tree: &Tree, place: &Place) -> (String, Option<u32>) {
         before.iter().filter(|&&b| b == b'\n').count() as u32 + 1
     });
     (place.path.clone(), line)
-}
-
-/// An element of the list of bases a class names: its range, and the range of the name
-/// it designates when it designates one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Base {
-    pub(crate) range: Range<usize>,
-    pub(crate) name: Option<Range<usize>>,
-}
-
-/// The bases every class of `file` names, by start, as the language's `query` captures
-/// them: each `base` that is not also a `not_base`, with the `name` inside it; the three
-/// from one run of the query over the file.
-pub(crate) fn bases_of(file: &ParsedFile, query: &str) -> Result<Vec<Base>, OverBudget> {
-    let mut found = file
-        .captures(query, &["base", "name", "not_base"])?
-        .into_iter();
-    let (bases, names, not_bases) = (
-        found.next().unwrap_or_default(),
-        found.next().unwrap_or_default(),
-        found.next().unwrap_or_default(),
-    );
-    Ok(bases
-        .into_iter()
-        .filter(|range| !not_bases.contains(range))
-        .map(|range| {
-            let name = names
-                .iter()
-                .find(|n| range.start <= n.start && n.end <= range.end)
-                .cloned();
-            Base { range, name }
-        })
-        .collect())
 }
 
 /// The methods renamed with `target`, the definitions of the graph that share an

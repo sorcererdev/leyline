@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::{
-    Ask, DepsConfig, Edited, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered,
+    Ask, DepsConfig, Edited, Found, IndexerId, Kept, Kind, MAX_NOT_COVERED, NotCovered,
     POSITIONS_VERSION, Places, TreeDeps, TreePlaces, TreePositions, Unavailable, deps_at,
     edited_tree, find_in, key_config, key_config_without, places_at, positions_at,
     top_level_binding,
@@ -2187,6 +2187,37 @@ fn damaged_kept_bytes_are_derived_again_and_replaced() {
         places(&s, &commit, &Options::default(), false).1,
         Kept::Read
     );
+    assert_eq!(s.runs(), 1);
+}
+
+/// A table found under what it is kept under, but written in an older encoding, is
+/// derived again from the stored index: the indexer does not run. A table kept before
+/// names had kinds is not even found, since what a table is kept under holds
+/// [`PLACES_VERSION`](sorcerer_leyline_deps::PLACES_VERSION); the row here is the other
+/// way a table can be old.
+#[test]
+fn a_table_kept_under_an_older_version_is_derived_again_without_the_indexer() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let mut watched = Watched::new(&s);
+    places_in(&s, &mut watched, &commit, &Options::default(), true, false).unwrap();
+    let (key, derived, mut bytes) = watched.put.take().unwrap();
+    drop(watched);
+    bytes[0] = 1;
+    s.open().put_places(&key, &derived, &bytes).unwrap();
+    let got = places_in(
+        &s,
+        &mut s.open(),
+        &commit,
+        &Options::default(),
+        false,
+        false,
+    )
+    .unwrap();
+    assert_eq!(got.kept, Kept::Derived);
+    let kinds: Vec<Kind> = got.places.names.iter().map(|name| name.kind).collect();
+    assert!(kinds.contains(&Kind::Import), "{kinds:?}");
+    assert!(kinds.contains(&Kind::Call), "{kinds:?}");
     assert_eq!(s.runs(), 1);
 }
 

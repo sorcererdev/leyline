@@ -314,6 +314,8 @@ impl DepsConfig {
             level: &self.level,
             module_field: &self.module_field,
             name_field: &self.name_field,
+            calls: None,
+            bases: self.bases.as_deref(),
         }
     }
 
@@ -401,10 +403,11 @@ pub fn config_of(
     all.get(language.name)
 }
 
-/// Checks the `exports` and `bases` queries of the `deps.toml` of `ready`'s language
-/// against its grammar, once a language for the process: called where its files are
-/// about to be parsed, so that no other language's grammar is asked for. A query that
-/// does not compile is a bug of the build: a panic naming the file and the key. Only a
+/// Checks the `exports` and `bases` queries of the `deps.toml` of `ready`'s language,
+/// and its `calls.scm` when it has one, against its grammar, once a language for the
+/// process: called where its files are about to be parsed, so that no other language's
+/// grammar is asked for. A query that does not compile, or a `calls.scm` with no capture
+/// `callee`, is a bug of the build: a panic naming the file (and the key). Only a
 /// registered language is checked: a language made for a test keeps the registered
 /// one's `deps.toml` but may have another grammar.
 pub fn check_queries(ready: &Ready) {
@@ -420,19 +423,30 @@ pub fn check_queries(ready: &Ready) {
     if checked.contains(&language.name) {
         return;
     }
-    check_queries_of(language.name, config, ready);
+    check_queries_of(language.name, config, language.calls_scm(), ready);
     checked.push(language.name);
 }
 
-/// Checks `config`'s queries against `ready`'s grammar, panicking with
-/// `languages/<name>/deps.toml: <key>: …` for the first that does not compile.
-fn check_queries_of(name: &str, config: &DepsConfig, ready: &Ready) {
+/// Checks `config`'s queries and the text of `calls.scm`, when there is one, against
+/// `ready`'s grammar, panicking with `languages/<name>/deps.toml: <key>: …` for the
+/// first of `config` that does not compile, and with `languages/<name>/calls.scm: …`
+/// when the calls query does not compile or has no capture `callee`.
+fn check_queries_of(name: &str, config: &DepsConfig, calls: Option<&str>, ready: &Ready) {
     for (key, query) in [("exports", &config.exports), ("bases", &config.bases)] {
         if let Some(query) = query {
             ready
                 .check_query(query)
                 .unwrap_or_else(|e| panic!("languages/{name}/deps.toml: {key}: {e}"));
         }
+    }
+    if let Some(calls) = calls {
+        let captures = ready
+            .query_captures(calls)
+            .unwrap_or_else(|e| panic!("languages/{name}/calls.scm: {e}"));
+        assert!(
+            captures.iter().any(|c| c == "callee"),
+            "languages/{name}/calls.scm: no capture `callee`"
+        );
     }
 }
 
@@ -527,21 +541,59 @@ mod tests {
     /// file and the key, as when every language was checked at once.
     #[test]
     fn a_query_that_does_not_compile_names_its_file_and_key() {
-        let (name, config) = sorcerer_leyline_lang::all()
+        let (name, config, calls) = sorcerer_leyline_lang::all()
             .iter()
-            .find_map(|l| config_of(l).map(|c| (l.name, c)))
+            .find_map(|l| config_of(l).map(|c| (l.name, c, l.calls_scm())))
             .expect("a language gives a deps.toml");
         let broken = DepsConfig {
             exports: Some("(no_such_node_kind) @entry".to_string()),
             ..config.clone()
         };
         let ready = testing::ready(name);
-        let panicked = std::panic::catch_unwind(|| check_queries_of(name, &broken, ready))
+        let panicked = std::panic::catch_unwind(|| check_queries_of(name, &broken, calls, ready))
             .expect_err("a query that does not compile panics");
         let said = panicked
             .downcast_ref::<String>()
             .expect("the panic says a formatted message");
         let start = format!("languages/{name}/deps.toml: exports: ");
         assert!(said.starts_with(&start), "{said}");
+    }
+
+    /// What [`check_queries_of`] panicked with, for the first language that gives a
+    /// `deps.toml` and a `calls.scm`, its calls query replaced by `calls`.
+    fn calls_panic(calls: &str) -> (&'static str, String) {
+        let (name, config) = sorcerer_leyline_lang::all()
+            .iter()
+            .filter(|l| l.calls_scm().is_some())
+            .find_map(|l| config_of(l).map(|c| (l.name, c)))
+            .expect("a language gives a deps.toml and a calls.scm");
+        let ready = testing::ready(name);
+        let panicked =
+            std::panic::catch_unwind(|| check_queries_of(name, config, Some(calls), ready))
+                .expect_err("a broken calls query panics");
+        let said = panicked
+            .downcast_ref::<String>()
+            .expect("the panic says a formatted message")
+            .clone();
+        (name, said)
+    }
+
+    /// A calls query that does not compile is a panic naming the language's file.
+    #[test]
+    fn a_calls_query_that_does_not_compile_names_its_file() {
+        let (name, said) = calls_panic("(no_such_node_kind) @callee");
+        let start = format!("languages/{name}/calls.scm: ");
+        assert!(said.starts_with(&start), "{said}");
+    }
+
+    /// A calls query that compiles but captures no `callee` is a panic naming the
+    /// language's file and the capture.
+    #[test]
+    fn a_calls_query_without_the_capture_callee_names_its_file() {
+        let (name, said) = calls_panic("(identifier) @called");
+        assert_eq!(
+            said,
+            format!("languages/{name}/calls.scm: no capture `callee`")
+        );
     }
 }
