@@ -271,6 +271,13 @@ jobs:
       # that lights what uses a change needs the indexer, and the report of time and size
       # is for a person. No indexer runs.
       - run: cargo test --release -p sorcerer-leyline --test city_corpus -- --ignored --exact the_map_holds_what_changed_lists
+      # The lines of the city on httpx between 0.27.0 and 0.28.1, with the real indexer:
+      # the lines into 200 definitions start at what `users` gives; every sum is the sum
+      # of its rows; every chain of the reach ends at its cause along rows; two runs give
+      # the same bytes; with a path, no row names a thing that is not drawn.
+      - run: cargo test --release -p sorcerer-leyline --test lines_corpus -- --ignored --nocapture
+        env:
+          LEYLINE_REQUIRE_TOOLS: "1"
       # The one corpus-dependent property test, by exact name: the other ignored tests in
       # that file are not swept in.
       - run: cargo test --release -p sorcerer-leyline --test properties -- --ignored --exact mechanical_rename_property
