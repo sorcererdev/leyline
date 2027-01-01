@@ -324,7 +324,7 @@ ul.plain li { margin: 0 0 4px; }
   var size, W, H, districts, changes, reach, held, cannot, notKnown;
   var things, order, rank, CELL, COLS, ROWS, cells, stamps, stamp;
   var presentAt, removedAt, thingOfItem, joins, causes, causeAt, allLit;
-  var lineRows, atFolder, notCertain, notYet, unfollowedAt, districtEnds, throughAt;
+  var lineRows, atFolder, notCertain, notYet, rowFiles, unfollowedAt, districtEnds, throughAt;
   /** The code of each item, or null when the description carries none. */
   var code = null;
 
@@ -514,12 +514,24 @@ ul.plain li { margin: 0 0 4px; }
   function reachNotKnown(i) {
     if (!reach) { return false; }
     var t = thingOfItem[i];
-    if (t && t.file) {
-      return t.file.source.reach === "not_known" || notKnown.has(t.file.source.path);
-    }
+    if (t && t.file) { return blockNotKnown(t.file); }
     var address = changes[i].address;
     var colon = address.indexOf(":");
     return notKnown.has(colon < 0 ? address : address.slice(0, colon));
+  }
+
+  /** Whether the reach marks `block`, a present block, not known. */
+  function blockNotKnown(block) {
+    return block.source.reach === "not_known" || notKnown.has(block.source.path);
+  }
+  /**
+   * Whether what the present thing `t` uses is not known: it is in `not_yet`, or the reach
+   * marks its file's block not known and no row of `between` starts in that file.
+   */
+  function usesNotKnown(t) {
+    if (notYet.has(t.i)) { return true; }
+    if (!reach || !t.file) { return false; }
+    return blockNotKnown(t.file) && !rowFiles.has(t.file.i);
   }
 
   /**
@@ -546,9 +558,9 @@ ul.plain li { margin: 0 0 4px; }
   /**
    * The lines of `d` (`lineRows`), or null when it has none: its rows, whose things are
    * named by their place in `things`; the things whose lines may have changed, and those
-   * whose uses are not known; how many names of each thing were not followed; each
-   * district as an end of a line; and, for each cause, what each of its definitions was
-   * reached through.
+   * in `not_yet`; the files a row of `between` starts in, by their blocks; how many names
+   * of each thing were not followed; each district as an end of a line; and, for each
+   * cause, what each of its definitions was reached through.
    * Whether `d` is of the working folder is whether it has a `base`.
    */
   function indexLines(d) {
@@ -556,6 +568,11 @@ ul.plain li { margin: 0 0 4px; }
     atFolder = present(d.base);
     notCertain = new Set(lineRows ? lineRows.not_certain || [] : []);
     notYet = new Set(lineRows ? lineRows.not_yet || [] : []);
+    rowFiles = new Set();
+    (lineRows ? lineRows.between || [] : []).forEach(function (row) {
+      var from = things[row[0]];
+      if (from && from.file) { rowFiles.add(from.file.i); }
+    });
     unfollowedAt = new Map();
     (lineRows ? lineRows.unfollowed || [] : []).forEach(function (row) { unfollowedAt.set(row[0], row[1]); });
     districtEnds = districts.map(function (district) {
@@ -981,7 +998,7 @@ ul.plain li { margin: 0 0 4px; }
         if (line.to === chosen) { into++; }
         if (line.from === chosen) { outOf++; }
       });
-      text = "lines of " + kindNow + ": " + into + " in" + (notYet.has(chosen.i) ? "" : ", " + outOf + " out");
+      text = "lines of " + kindNow + ": " + into + " in" + (usesNotKnown(chosen) ? "" : ", " + outOf + " out");
     }
     if (countEl.textContent !== text) { countEl.textContent = text; }
     countEl.hidden = text === "";
@@ -1292,7 +1309,8 @@ ul.plain li { margin: 0 0 4px; }
   /**
    * For a present thing of a description with lines: how many of its names were not
    * followed; that its lines may have changed; that it has none until it is committed
-   * (one the working folder added) or that what it uses is not known (any other); that
+   * (one in `not_yet` the working folder added) or that what it uses is not known (any
+   * other whose uses are not known, see `usesNotKnown`); that
    * its chain leaves what is drawn; and the place of the count each frame writes.
    */
   function showLines(t) {
@@ -1303,8 +1321,8 @@ ul.plain li { margin: 0 0 4px; }
       el("span", "line second", said, selectionEl).id = "unfollowed";
     }
     if (notCertain.has(t.i)) { el("span", "line second", NOT_CERTAIN, selectionEl).id = "not-certain"; }
-    if (notYet.has(t.i)) {
-      var added = atFolder && t.change === "added";
+    if (usesNotKnown(t)) {
+      var added = atFolder && t.change === "added" && notYet.has(t.i);
       el("span", "line second", added ? NOT_YET_ADDED : NOT_YET, selectionEl).id = "not-yet";
     }
     if (chainNow.leaves) { el("span", "line second", LEAVES, selectionEl).id = "chain-leaves"; }

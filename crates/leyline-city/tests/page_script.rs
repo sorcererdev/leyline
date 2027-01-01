@@ -3475,6 +3475,130 @@ fn the_panel_says_whose_uses_are_not_known() {
     assert!(!says(&records[1], added), "{label}: {}", records[1]);
 }
 
+/// "Kinds" and a third file, `c.hs` with `g` and `h`, of a language with no dependency
+/// half: the reach marks its block not known, and nothing of it is in `not_yet`. The
+/// lines are those of "Kinds" and `more`.
+fn kinds_and_a_file_not_known(more: Vec<Line>) -> sorcerer_leyline_city::Description {
+    let mut defs = kinds_defs("a.py", "b.py");
+    let mut other = vec![
+        module("c.hs", 1),
+        def("c.hs:g", Some("c.hs"), 10),
+        def("c.hs:h", Some("c.hs"), 10),
+    ];
+    for d in &mut other {
+        d.language = "hs".to_string();
+    }
+    defs.extend(other);
+    let mut data = input(defs.clone(), defs, vec![]);
+    data.files = 3;
+    data.reach = Some(Reach {
+        basis: "meaning".to_string(),
+        causes: Vec::new(),
+        unattributed: Vec::new(),
+        cannot_speak_for: Vec::new(),
+        languages: vec![
+            language("py", "ok", None, &[]),
+            language("hs", "none", Some("no half"), &[]),
+        ],
+        inputs_changed: Vec::new(),
+    });
+    let mut lines = kinds_lines("a.py", "b.py", 0);
+    lines.unfollowed.clear();
+    lines.between.extend(more);
+    data.lines = Some(lines);
+    let description = describe(&data);
+    let reach = description.reach.as_ref().unwrap();
+    assert_eq!(reach.not_known, ["c.hs"], "the fixture is as meant");
+    assert!(
+        description.lines.as_ref().unwrap().not_yet.is_empty(),
+        "the fixture is as meant"
+    );
+    description
+}
+
+#[test]
+fn a_building_of_a_file_not_known_with_no_row_uses_what_is_not_known() {
+    if !node_available() {
+        return;
+    }
+    let label = "a building of a file not known";
+    let records = lines_shown(
+        label,
+        &kinds_and_a_file_not_known(Vec::new()),
+        &[],
+        serde_json::json!([["near"], ["select", "c.hs:g"]]),
+    );
+    // No row starts in c.hs: what g uses is not known, and no count of lines out is said.
+    assert!(
+        says(&records[1], "What it uses is not known."),
+        "{label}: {}",
+        records[1]
+    );
+    assert!(
+        says(&records[1], "lines of uses: 0 in"),
+        "{label}: {}",
+        records[1]
+    );
+    for text in strings(&records[1]["selection"]) {
+        assert!(!text.contains(" out"), "{label}: {}", records[1]);
+    }
+}
+
+#[test]
+fn a_block_not_known_with_no_row_uses_what_is_not_known() {
+    if !node_available() {
+        return;
+    }
+    let label = "a block not known";
+    let records = lines_shown(
+        label,
+        &kinds_and_a_file_not_known(Vec::new()),
+        &[],
+        serde_json::json!([["near"], ["select", "c.hs"], ["far"]]),
+    );
+    for record in &records[1..3] {
+        assert!(
+            says(record, "What it uses is not known."),
+            "{label}: {record}"
+        );
+        assert!(says(record, "lines of uses: 0 in"), "{label}: {record}");
+        for text in strings(&record["selection"]) {
+            assert!(!text.contains(" out"), "{label}: {record}");
+        }
+    }
+}
+
+#[test]
+fn a_file_not_known_that_starts_a_row_is_counted() {
+    if !node_available() {
+        return;
+    }
+    // g calls f: a row starts in c.hs, so its things are counted as any other.
+    let label = "a file not known that starts a row";
+    let records = lines_shown(
+        label,
+        &kinds_and_a_file_not_known(vec![line("c.hs:g", "a.py:f", [1, 0, 0, 0, 0])]),
+        &[],
+        serde_json::json!([
+            ["near"],
+            ["select", "c.hs:h"],
+            ["select", "c.hs:g"],
+            ["select", "c.hs"]
+        ]),
+    );
+    let unknown = "What it uses is not known.";
+    // h has no row, g one out to f, and the block none at this level.
+    let counts = [
+        "lines of uses: 0 in, 0 out",
+        "lines of uses: 0 in, 1 out",
+        "lines of uses: 0 in, 0 out",
+    ];
+    for (record, count) in records[1..4].iter().zip(counts) {
+        assert!(says(record, count), "{label}: {record}");
+        assert!(!says(record, unknown), "{label}: {record}");
+    }
+}
+
 #[test]
 fn a_description_without_lines_draws_as_before() {
     if !node_available() {
