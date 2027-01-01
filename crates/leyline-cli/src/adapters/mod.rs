@@ -15,6 +15,7 @@ pub(crate) mod live;
 pub(crate) mod notes_sink;
 pub(crate) mod process_environment;
 pub(crate) mod rename_write;
+pub(crate) mod rows_formatter;
 pub(crate) mod sqlite_deps_file;
 pub(crate) mod sqlite_store_file;
 pub(crate) mod stderr_notes;

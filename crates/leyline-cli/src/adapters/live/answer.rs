@@ -10,7 +10,7 @@ use sorcerer_leyline_history::{Change, CommitId, Unread};
 use super::source::Source;
 use crate::adapters::city_description::{self, described};
 use crate::adapters::env::{Env, GlobalOptions, NotesInForce};
-use crate::adapters::json_text::json_text;
+use crate::adapters::json_text::description_json;
 use crate::adapters::watch_notes::WatchNotes;
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
@@ -116,10 +116,10 @@ pub(crate) fn make(
     }))
 }
 
-/// The description as `city --json` prints it: JSON indented by two spaces, then a
-/// newline.
+/// The description as `city --json` prints it: JSON indented by two spaces, with each
+/// row of its `lines` on one line, then a newline.
 fn description_text(description: &Description) -> Result<String, Error> {
-    json_text(description).map_err(|why| Error::DescriptionNotSerialised { why })
+    description_json(description).map_err(|why| Error::DescriptionNotSerialised { why })
 }
 
 #[cfg(test)]

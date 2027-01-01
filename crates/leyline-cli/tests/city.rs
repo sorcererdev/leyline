@@ -1301,6 +1301,54 @@ mod lines {
         assert_eq!(h.fake_runs(), 2);
     }
 
+    /// The lines of `text`, from `  "lines": {` to its closing brace at two spaces.
+    fn lines_part(text: &str) -> Vec<&str> {
+        let all: Vec<&str> = text.lines().collect();
+        let from = all.iter().position(|l| *l == "  \"lines\": {").unwrap();
+        let to = from + all[from..].iter().position(|l| *l == "  }").unwrap();
+        all[from..=to].to_vec()
+    }
+
+    #[test]
+    fn a_row_of_the_lines_is_on_one_line() {
+        let h = kinds_with(&[]);
+        let text = city_out(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let v = json_of(&text);
+        let lines = &v["lines"];
+        assert!(!lines["between"].as_array().unwrap().is_empty(), "{text}");
+        let part = lines_part(&text);
+        let mut wanted_count = 2;
+        for (key, value) in lines.as_object().unwrap() {
+            let items = value.as_array();
+            let rows = matches!(key.as_str(), "between" | "files" | "areas" | "unfollowed");
+            let Some(items) = items.filter(|i| !i.is_empty()) else {
+                // A number, or an empty list: one line (`"key": 0,` or `"key": [],`).
+                wanted_count += 1;
+                continue;
+            };
+            // The line that opens the list, each item, the line that closes it.
+            wanted_count += items.len() + 2;
+            if !rows {
+                continue;
+            }
+            for (at, row) in items.iter().enumerate() {
+                let numbers: Vec<String> = row
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.to_string())
+                    .collect();
+                let written = format!("      [{}]", numbers.join(", "));
+                let comma = if at + 1 < items.len() { "," } else { "" };
+                let line = format!("{written}{comma}");
+                assert!(part.contains(&line.as_str()), "{line:?} not in {part:#?}");
+            }
+        }
+        assert_eq!(part.len(), wanted_count, "{part:#?}");
+        let plain = city_out(&h, &["HEAD~1", "HEAD"]);
+        assert!(plain.ends_with("  \"lines\": null\n}\n"), "{plain}");
+    }
+
     #[test]
     fn a_line_only_the_earlier_commit_had_is_not_there() {
         let mut h = History::new();
