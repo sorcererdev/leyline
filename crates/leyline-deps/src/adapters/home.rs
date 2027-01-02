@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 /// platform's place for a user's caches with `leyline` under it; None when neither
 /// can be told.
 ///
-/// The platform's place is what `dirs::user_cache_dir` answers: `$HOME/Library/Caches` on
-/// macOS; `%LOCALAPPDATA%` on Windows; elsewhere `$XDG_CACHE_HOME` when it is an absolute
-/// path, else `$HOME/.cache`. A variable that is unset, empty or relative tells nothing.
+/// The platform's place is what `dirs::user_cache_dir` answers: on every Unix system, macOS
+/// and Linux alike, `$XDG_CACHE_HOME` when it is an absolute path, else `$HOME/.cache`;
+/// `%LOCALAPPDATA%` on Windows. A variable that is unset, empty, relative or not UTF-8
+/// tells nothing.
 pub fn home(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let set = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(given) = set("LEYLINE_HOME") {

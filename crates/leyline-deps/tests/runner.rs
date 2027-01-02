@@ -1567,6 +1567,34 @@ fn home_without_the_variable() {
 }
 
 #[test]
+fn the_old_folder_on_a_mac_is_not_the_users_folder_and_is_left_alone() {
+    // The folder an earlier Leyline used on macOS, with a copy in it.
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().join("h");
+    let library = h.join("Library");
+    let old = copy_dir(
+        &library.join("Caches").join("leyline"),
+        "python",
+        "scip-python",
+        "0.6.8",
+    );
+    std::fs::create_dir_all(&old).unwrap();
+    let marker = old.join("marker");
+    std::fs::write(&marker, "x").unwrap();
+    let env = with_home(&h, &[]);
+    let found = home(&env);
+    // Wherever the home gives a cache folder (not on a system that reads it from another
+    // variable), it gives the user's folder, and that is not under the old one.
+    if sorcerer_leyline_platform::dirs::user_cache_dir(&env).is_some() {
+        assert_ne!(found, None);
+    }
+    if let Some(found) = &found {
+        assert!(!found.starts_with(&library), "{}", found.display());
+    }
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "x");
+}
+
+#[test]
 fn copy_dir_is_under_indexers() {
     assert_eq!(
         copy_dir(Path::new("/h"), "python", "scip-python", "0.6.8"),

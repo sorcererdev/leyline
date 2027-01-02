@@ -32,35 +32,29 @@ fn user_profile(_env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 }
 
 /// The folder for what can be rebuilt, such as a user's caches; `None` when the environment
-/// names none. A variable that is unset, empty or relative tells nothing.
+/// names none. It is the monorepo core's answer (`sorcerer_core`'s function of the same name)
+/// to the variables Leyline lets through.
 ///
-/// On macOS it is `Library/Caches` under the home, which must be absolute (the monorepo's
-/// function of the same name answers `XDG_CACHE_HOME` or `.cache` here too; Leyline keeps
-/// macOS as it is). On other Unix systems it is `XDG_CACHE_HOME` when absolute, else `.cache`
-/// under an absolute home. On Windows it is `%LOCALAPPDATA%` when absolute.
+/// On every Unix system, macOS and Linux alike, it is `XDG_CACHE_HOME`, else `.cache` under
+/// `HOME`. On Windows it is `%LOCALAPPDATA%`. Where the folder is, and that values are text
+/// only (one that is not UTF-8 tells nothing), are the core's rules. Leyline's own are that
+/// a variable which is empty or a relative path tells nothing: each of `XDG_CACHE_HOME`,
+/// `HOME` and `LOCALAPPDATA` reaches the core only when it is set, not empty, UTF-8 and
+/// absolute.
 ///
-/// Example: on Linux with only `HOME=/home/ann` set, it is `/home/ann/.cache`.
+/// Example: on Linux or macOS with only `HOME=/home/ann` set, it is `/home/ann/.cache`.
 pub fn user_cache_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    cache_dir(env)
-}
-
-#[cfg(windows)]
-fn cache_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    set(env, "LOCALAPPDATA").filter(|p| p.is_absolute())
-}
-
-#[cfg(target_os = "macos")]
-fn cache_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let home = user_home(env).filter(|h| h.is_absolute())?;
-    Some(home.join("Library").join("Caches"))
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn cache_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    match set(env, "XDG_CACHE_HOME").filter(|x| x.is_absolute()) {
-        Some(xdg) => Some(xdg),
-        None => Some(user_home(env).filter(|h| h.is_absolute())?.join(".cache")),
-    }
+    let core_env = ["XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(|name| {
+            let value = set(env, name).filter(|p| p.is_absolute())?;
+            Some((name, value.into_os_string().into_string().ok()?))
+        })
+        .fold(
+            sorcerer_core::adapters::env::MapEnv::default(),
+            |core_env, (name, value)| core_env.var_set(name, &value),
+        );
+    sorcerer_core::adapters::platform::dirs::user_cache_dir(&core_env)
 }
 
 /// The folder for what programs keep for a user and cannot make again; `None` when the
@@ -79,7 +73,7 @@ pub fn user_data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
 
 #[cfg(windows)]
 fn data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    cache_dir(env)
+    set(env, "LOCALAPPDATA").filter(|p| p.is_absolute())
 }
 
 #[cfg(target_os = "macos")]
@@ -114,11 +108,13 @@ pub fn git_config_home(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
-    fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+    /// The environment holding `pairs`, whose values need not be text.
+    fn os_vars(pairs: &[(&str, &OsStr)]) -> impl Fn(&str) -> Option<OsString> + use<> {
         let pairs: Vec<(String, OsString)> = pairs
             .iter()
-            .map(|(k, v)| (k.to_string(), OsString::from(v)))
+            .map(|(k, v)| (k.to_string(), v.to_os_string()))
             .collect();
         move |name| {
             pairs
@@ -126,6 +122,11 @@ mod tests {
                 .find(|(k, _)| k == name)
                 .map(|(_, v)| v.clone())
         }
+    }
+
+    fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + use<> {
+        let pairs: Vec<(&str, &OsStr)> = pairs.iter().map(|(k, v)| (*k, OsStr::new(v))).collect();
+        os_vars(&pairs)
     }
 
     fn p(text: &str) -> Option<PathBuf> {
@@ -192,26 +193,7 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn user_cache_dir_table() {
-        let caches = PathBuf::from("/h").join("Library").join("Caches");
-        assert_eq!(user_cache_dir(&vars(&[])), None);
-        assert_eq!(user_cache_dir(&vars(&[("HOME", "")])), None);
-        assert_eq!(user_cache_dir(&vars(&[("HOME", "rel")])), None);
-        assert_eq!(
-            user_cache_dir(&vars(&[("HOME", "/h")])),
-            Some(caches.clone())
-        );
-        // XDG_CACHE_HOME is not read on macOS.
-        assert_eq!(
-            user_cache_dir(&vars(&[("HOME", "/h"), ("XDG_CACHE_HOME", "/x")])),
-            Some(caches)
-        );
-        assert_eq!(user_cache_dir(&vars(&[("XDG_CACHE_HOME", "/x")])), None);
-    }
-
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(windows))]
     #[test]
     fn user_cache_dir_table() {
         let cache = PathBuf::from("/h").join(".cache");
@@ -238,6 +220,16 @@ mod tests {
             user_cache_dir(&vars(&[("HOME", "rel"), ("XDG_CACHE_HOME", "/x")])),
             p("/x")
         );
+        // A home that is not UTF-8 tells nothing; a valid XDG_CACHE_HOME beside it is read.
+        let odd = PathBuf::from("/h").join(crate::testing::name_not_utf8());
+        assert_eq!(user_cache_dir(&os_vars(&[("HOME", odd.as_os_str())])), None);
+        assert_eq!(
+            user_cache_dir(&os_vars(&[
+                ("HOME", odd.as_os_str()),
+                ("XDG_CACHE_HOME", OsStr::new("/x"))
+            ])),
+            p("/x")
+        );
     }
 
     #[cfg(windows)]
@@ -255,6 +247,12 @@ mod tests {
         );
         assert_eq!(
             user_cache_dir(&vars(&[("USERPROFILE", r"C:\Users\ann")])),
+            None
+        );
+        // A LOCALAPPDATA that is not UTF-8 tells nothing.
+        let odd = PathBuf::from(local).join(crate::testing::name_not_utf8());
+        assert_eq!(
+            user_cache_dir(&os_vars(&[("LOCALAPPDATA", odd.as_os_str())])),
             None
         );
     }

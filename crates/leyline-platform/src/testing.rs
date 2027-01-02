@@ -372,20 +372,15 @@ fn home_names() -> &'static [&'static str] {
 /// [`crate::dirs::user_cache_dir`]), for a test that unsets them all to leave no cache
 /// folder to be told.
 ///
-/// On macOS it is `HOME`. On other Unix systems it is `XDG_CACHE_HOME` and `HOME`. On
-/// Windows it is `LOCALAPPDATA`.
+/// On every Unix system, macOS included, it is `XDG_CACHE_HOME` and `HOME` (the folder is
+/// `XDG_CACHE_HOME`, else `.cache` under the home). On Windows it is `LOCALAPPDATA`.
 ///
 /// Example: `for name in user_cache_vars() { command.env_remove(name); }`.
 pub fn user_cache_vars() -> &'static [&'static str] {
     cache_names()
 }
 
-#[cfg(target_os = "macos")]
-fn cache_names() -> &'static [&'static str] {
-    &["HOME"]
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 fn cache_names() -> &'static [&'static str] {
     &["XDG_CACHE_HOME", "HOME"]
 }
