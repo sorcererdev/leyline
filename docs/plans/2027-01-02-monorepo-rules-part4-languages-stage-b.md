@@ -3,7 +3,9 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development
 > to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Status: written 2 January 2027, not yet approved by the owner.
+Status: approved by the owner on 2 January 2027, without the trial. Task 4 is not
+built: `process::start` with `Running` stays Leyline's own, on what was read of the
+core's code and written below. Tasks 1, 2, 3 and 5 are built.
 
 **Goal:** Leyline's platform crate takes from `sorcerer-core` the functions the two
 share, and on macOS the user's cache folder moves to where the core puts it.
@@ -11,8 +13,9 @@ share, and on macOS the user's cache folder moves to where the core puts it.
 **Architecture:** The platform crate keeps its public names and hands them on from
 `sorcerer_core::adapters::platform`, so no caller changes. Two functions are the core's
 as they are. The cache folder is the core's answer to the values Leyline lets through.
-Starting a program is tried on the core's code in CI on the three systems, and stays
-Leyline's own if a test does not hold there.
+Starting a program stays Leyline's own: the design's trial of the core's code in CI was
+dropped on the owner's word, since reading shows two of Leyline's promises the core's
+code does not keep on Windows.
 
 **Tech Stack:** Rust 1.98.1, edition 2024; `sorcerer-core` `=0.17.1`, which brings
 `process-wrap` 10.0.2 and `dunce` 1.0.5 (both already in `Cargo.lock`).
@@ -101,7 +104,9 @@ published (0.17.1, with `process-wrap` 10.0.2 as locked).
    set where the suite runs, no test writes into it. The controller's run, in the final
    proofs.
 5. **A program that ends while something it started still runs.** `try_wait` answers
-   the program's exit at once. Test in task 3, on Leyline's own code, before the trial.
+   the program's exit at once. Test in task 3, on Leyline's own code. It is one of the
+   two promises the core's code does not keep on Windows, so whoever replaces `start`
+   at the move meets it.
 
 ---
 
@@ -220,10 +225,11 @@ published (0.17.1, with `process-wrap` 10.0.2 as locked).
 - [ ] **Step 2:** Run it twenty times in a row on the development machine; it passes
   each time. Run the suite. Commit. No product code changes in this task.
 
-The controller pushes the branch here and reads CI once. Tasks 1 to 3 must be green on
-the three systems before task 4 starts.
-
 ### Task 4: the trial of `start` and `Running` from the core
+
+**Not built.** The owner dropped the trial on 2 January 2027 ("Approve, no trial").
+`start` and `Running` stay Leyline's own. The task is kept here as it was written, for
+the record.
 
 **Files:**
 - Modify: `crates/leyline-platform/src/process.rs`
@@ -269,7 +275,9 @@ the three systems before task 4 starts.
 - [ ] **Step 2:** `docs/decisions.md`, a section dated the day it is written: the
   functions taken from the core and how (the crate's names kept); the rules of the cache
   folder that are Leyline's and the ones that are the core's; the move on macOS and that
-  nothing looks at the old folder; the trial's result as task 4's report gives it. The
+  nothing looks at the old folder; that `start` with `Running` stays Leyline's, the two
+  differences read in the core's code on Windows (under "What was read before this
+  plan"), and that the owner dropped the trial in CI on 2 January 2027. The
   calls listed at the end of this plan go under "not confirmed by the owner" unless the
   controller says the owner has confirmed them.
 - [ ] **Step 3:** `docs/layers.md`: the platform crate's paragraph says what is the
@@ -288,8 +296,8 @@ the three systems before task 4 starts.
   `lines-acf9e2e-indexer` in the main checkout, made from the tree one document commit
   before the base. If `main` has taken code since, both are recorded again at the new
   base before task 1.
-- **CI** is read three times, each with one watcher and one read: after task 3, after
-  task 4's commit, and at the head. Builders never push.
+- **CI** is read at the head, with one watcher and one read, after the branch has
+  taken `main` in. Builders never push.
 - **Before the end** the branch takes `main` in, and the proofs run on the result:
   1. The suite: every test of the base passes, plus the tests this stage adds, each
      named in the outcome.
@@ -301,9 +309,8 @@ the three systems before task 4 starts.
   6. The suite once more with `XDG_CACHE_HOME` naming a new empty folder under the
      shared target folder: it passes, and the folder is empty afterwards.
   7. httpx `city --deps`, first run and a repeat, against the base's program, with the
-     load read before and after. Nothing on that path changes unless the trial holds; a
-     figure more than a tenth slower is repeated on a quiet machine before it is
-     believed.
+     load read before and after. Nothing on that path changes; a figure more than a
+     tenth slower is repeated on a quiet machine before it is believed.
   8. CI at the head is green on the six jobs. On macOS the job that runs `setup` shows
      the copy under `.cache/leyline`.
 - **The outcome** is `docs/plans/2027-01-02-monorepo-rules-part4-languages-stage-b-outcome.md`.
@@ -324,11 +331,10 @@ the three systems before task 4 starts.
    folder changes in this stage.
 6. Nothing looks at the old folder on a Mac: `doctor` says what it says on a new
    machine, and the README says to run `setup` once more.
-7. The trial is run although reading expects it to fail on Windows. The design asks for
-   the proof in CI. On the owner's word task 4 is dropped, and `start` stays Leyline's on
-   what was read.
-8. A test is added before the trial (task 3), so that the trial is judged on what
-   `try_wait` promises and not on what happens to be tested.
+7. Decided by the owner on 2 January 2027: the trial is not run, and `start` stays
+   Leyline's on what was read.
+8. The test of task 3 is kept without the trial: it holds a promise of `try_wait` that
+   no test held, and that the core's code does not keep on Windows.
 9. Stage B is built on the branch `languages`, as the design names one branch for both
    stages.
 
