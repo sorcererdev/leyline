@@ -1,52 +1,14 @@
 //! Paths as each system wants them.
+//!
+//! `canonical` and `set_directory_modified` are the core's, handed on here so that every
+//! caller keeps the path `sorcerer_leyline_platform::paths::…`.
+//!
+//! `canonical` answers `C:\Users\x` on Windows, not the `\\?\C:\Users\x` of the standard
+//! `canonicalize`, unless the path cannot be written without that prefix: one longer than
+//! 260 characters, one with a part that is a reserved name such as `con` or that ends in a
+//! dot or a space, or one on a network share. Those keep the prefix.
 
-use std::io;
-use std::path::{Path, PathBuf};
-
-/// The absolute path with every link and `..` resolved, as the system's own tools write it.
-///
-/// On Unix this is the standard `canonicalize`. On Windows the standard one answers
-/// `\\?\C:\Users\x`, which most programs do not accept; this answers `C:\Users\x`,
-/// unless the path cannot be written without that prefix: one longer than 260
-/// characters, one with a part that is a reserved name such as `con` or that ends in a dot
-/// or a space, or one on a network share. Those keep the prefix, as the `dunce` crate it
-/// uses keeps it.
-///
-/// Example: in a directory reached through the link `/tmp`, `canonical(Path::new("/tmp/x"))`
-/// on macOS is `/private/tmp/x`.
-pub fn canonical(path: &Path) -> io::Result<PathBuf> {
-    dunce::canonicalize(path)
-}
-
-/// Sets a directory's time of last change to `time`, for tests that make a folder look
-/// old.
-///
-/// On Unix the directory is opened for reading and its time set through that handle. On
-/// Windows a directory opens only with the backup-semantics flag, and setting a time needs
-/// the right to write its attributes: it is opened with both.
-///
-/// Example: `set_directory_modified(&root.join("src"), UNIX_EPOCH + one_day)`.
-pub fn set_directory_modified(dir: &Path, time: std::time::SystemTime) -> io::Result<()> {
-    open_directory_for_times(dir)?.set_modified(time)
-}
-
-#[cfg(unix)]
-fn open_directory_for_times(dir: &Path) -> io::Result<std::fs::File> {
-    std::fs::File::open(dir)
-}
-
-#[cfg(windows)]
-fn open_directory_for_times(dir: &Path) -> io::Result<std::fs::File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    // `FILE_WRITE_ATTRIBUTES` of the Windows header `winnt.h`.
-    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
-    // `FILE_FLAG_BACKUP_SEMANTICS` of the Windows header `WinBase.h`.
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    std::fs::OpenOptions::new()
-        .access_mode(FILE_WRITE_ATTRIBUTES)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(dir)
-}
+pub use sorcerer_core::adapters::platform::paths::{canonical, set_directory_modified};
 
 #[cfg(test)]
 mod tests {

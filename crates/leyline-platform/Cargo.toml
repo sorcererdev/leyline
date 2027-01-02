@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-# `canonicalize` without the `\\?\` prefix on Windows.
-dunce = "1"
+# `paths::canonical` and `paths::set_directory_modified`, which the core shares with Leyline.
+sorcerer-core = "=0.17.1"
 
 # The flags that refuse to open a link, and the error that says so; ending a process group;
 # catching the signals that ask a program to stop.
