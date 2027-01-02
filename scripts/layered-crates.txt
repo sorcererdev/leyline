@@ -4,7 +4,7 @@
 #   layered NAME        its source is sorted into layer directories; the check reads it
 #   pending NAME        it will get layer directories; the check does not read it yet
 #   flat NAME REASON    it will not get layer directories, for the reason given
-flat leyline-platform all of it is adapter code; part 4 replaces it with the monorepo's
+flat leyline-platform all of it is adapter code; part of it is the monorepo core's, and the rest waits for the core to have it
 flat leyline-testkit support for tests and the stand-in program
 layered leyline-city
 layered leyline-cli

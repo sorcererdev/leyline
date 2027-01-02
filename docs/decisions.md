@@ -971,6 +971,68 @@ look of lines; the design's proof of chains at the working folder on a real repo
 - The design: `docs/design/2026-12-31-exact-lines-in-the-city.md`. The plan:
   `docs/plans/2026-12-31-exact-lines-in-the-city.md`.
 
+## The platform functions from the core, 2 January 2027
+
+Stage B of part 4. It is built on the branch `languages`. The older sentence in the part 2
+section ("**For part 4:** the monorepo's platform crate replaces this one") is the record
+of what was thought then; this section says what was done.
+
+- **Two functions are the core's as they are.** `paths::canonical` and
+  `paths::set_directory_modified` were the same code, line for line, in Leyline and in the
+  core (`sorcerer-core` 0.17.1). The platform crate now hands them on with a `pub use`, so
+  the crate's names are kept and no caller changed.
+- **The cache folder is the core's answer to what Leyline lets through.**
+  `dirs::user_cache_dir` keeps its signature. Leyline's rules are these: a variable that is
+  unset, empty or a relative path tells nothing, and each of `XDG_CACHE_HOME`, `HOME` and
+  `LOCALAPPDATA` reaches the core only when it is set, not empty, UTF-8 and absolute. Where
+  the folder is, and that a value is text, are the core's rules: on every Unix system it is
+  `XDG_CACHE_HOME`, else `.cache` under the home; on Windows it is `%LOCALAPPDATA%`.
+- **On macOS the user's folder moves.** It was `~/Library/Caches/leyline`. It is now
+  `$XDG_CACHE_HOME/leyline` when that is an absolute path, else `~/.cache/leyline`, as on
+  Linux. `LEYLINE_HOME` still takes any path. Windows is unchanged, and the data folder
+  (`dirs::user_data_dir`) is unchanged on every system.
+- **Nothing looks at the old folder.** Nothing reads, moves or removes
+  `~/Library/Caches/leyline`. On a Mac that ran `setup` before, `doctor` says what it says
+  on a new machine, and the README says to run `setup` once more; the old folder can be
+  removed by hand.
+- **A value that is not UTF-8 now tells nothing** for the cache folder. Before, on Linux,
+  such a home gave a folder.
+- **`process::start` with `Running` stays Leyline's own.** Reading the core's code shows
+  two differences on Windows from what Leyline's comments promise. The core's start sets
+  the creation flags to "suspended" alone, so the new console group with Ctrl-C turned off
+  is lost. The core's `try_wait` answers "still running" until the whole job is empty, and
+  its wait for the job has no limit; Leyline's answers the program's own exit and waits for
+  the job five seconds at most. The design had asked for a trial of the core's code in CI
+  on the three systems. The owner dropped the trial on 2 January 2027, on what was read.
+  The plan's task 4 is not built. A test in the platform crate now holds that `try_wait`
+  answers for the program itself when something it started still runs, so whoever replaces
+  `start` at the move meets it.
+
+The calls of the plan (`docs/plans/2027-01-02-monorepo-rules-part4-languages-stage-b.md`)
+were approved by the owner as a whole on 2 January 2027, not one by one. The exception is
+call 7, which is the owner's own decision, in words, that day.
+
+1. The platform crate keeps its names and hands the core's functions on, so no caller
+   changes. The other way, each caller naming the core, is left to the move.
+2. `user_cache_dir` keeps Leyline's rule that an empty or a relative value tells nothing,
+   by what it passes to the core.
+3. A value that is not UTF-8 now tells nothing for the cache folder. `LEYLINE_HOME` still
+   takes any path.
+4. On macOS `XDG_CACHE_HOME` is read, as the core reads it.
+5. On Windows the data folder reads `LOCALAPPDATA` itself, so nothing but the cache folder
+   changes in this stage.
+6. Nothing looks at the old folder on a Mac: `doctor` says what it says on a new machine,
+   and the README says to run `setup` once more.
+7. The owner's decision: the trial is not run, and `start` stays Leyline's on what was
+   read.
+8. The test that `try_wait` answers for the program is kept without the trial: it holds a
+   promise that no test held, and that the core's code does not keep on Windows.
+9. Stage B is built on the branch `languages`, as the design names one branch for both
+   stages.
+
+- The design: `docs/design/2026-12-31-monorepo-rules-part4-languages.md`, "Stage B". The
+  plan: `docs/plans/2027-01-02-monorepo-rules-part4-languages-stage-b.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational

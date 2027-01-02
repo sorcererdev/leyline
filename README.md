@@ -80,10 +80,11 @@ scip-python 0.6.8: installed in /home/me/.cache/leyline/indexers/python/scip-pyt
 
 `setup` installs each language's indexer at the version the engine was measured with
 into the user's folder, under `indexers/<language>/<indexer>-<version>/`. The user's
-folder is `$LEYLINE_HOME` when it is set; else, on macOS, `~/Library/Caches/leyline`; on
-Windows, `%LOCALAPPDATA%\leyline`; on Linux and other systems,
-`$XDG_CACHE_HOME/leyline` when that variable is an absolute path, else
-`~/.cache/leyline`. It fetches from npm, with
+folder is `$LEYLINE_HOME` when it is set; else, on Windows, `%LOCALAPPDATA%\leyline`; on
+macOS, Linux and other systems, `$XDG_CACHE_HOME/leyline` when that variable is an
+absolute path, else `~/.cache/leyline`. A Mac that ran `setup` before should run it once
+more: the old folder `~/Library/Caches/leyline` is not read, and can be removed by hand.
+It fetches from npm, with
 your own npm configuration, and only when you run it: `npm ci` on a lockfile the binary
 carries, which pins every package with its hash, with no package's scripts run (`npm`
 is found through `LEYLINE_NPM`, then `PATH`; `node` through `LEYLINE_NODE`, then
