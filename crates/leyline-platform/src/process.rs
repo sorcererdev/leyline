@@ -467,9 +467,11 @@ mod tests {
 
     /// Not a test of its own: the part a started program plays, by [`PART`].
     /// `starts a child` starts this binary again playing `waits`, writes its own id and the
-    /// child's to the file [`PIDS`] names, then waits for the child; `starts a child in a
-    /// group` does the same with the child started by [`start`]; `waits` waits for
-    /// [`PART_WAITS`]; `exits with 3` exits with the code 3.
+    /// child's to the file [`PIDS`] names, then waits for the child; `starts a child and
+    /// exits with 3` does the same, then exits with the code 3 without waiting for the
+    /// child; `starts a child in a group` does the same as `starts a child` with the child
+    /// started by [`start`]; `waits` waits for [`PART_WAITS`]; `exits with 3` exits with the
+    /// code 3.
     #[test]
     fn a_part_played_by_a_started_program() {
         let Some(part) = std::env::var_os(PART) else {
@@ -485,6 +487,15 @@ mod tests {
                 std::fs::write(&part_file, ids).unwrap();
                 std::fs::rename(&part_file, &file).unwrap();
                 child.wait().unwrap();
+            }
+            Some("starts a child and exits with 3") => {
+                let file = Path::new(&std::env::var_os(PIDS).unwrap()).to_path_buf();
+                let child = this_binary_playing("waits").spawn().unwrap();
+                let part_file = file.with_extension("part");
+                let ids = format!("{} {}\n", std::process::id(), child.id());
+                std::fs::write(&part_file, ids).unwrap();
+                std::fs::rename(&part_file, &file).unwrap();
+                std::process::exit(3);
             }
             Some("starts a child in a group") => {
                 let file = Path::new(&std::env::var_os(PIDS).unwrap()).to_path_buf();
@@ -731,6 +742,70 @@ mod tests {
             "the program {program} outlived the stop"
         );
         assert!(gone_soon(child), "the child {child} outlived the stop");
+    }
+
+    /// A started program that may end while the child it started runs on, and that child
+    /// once its id is known: both are ended when this is dropped, so a test that fails
+    /// leaves nothing running.
+    struct ProgramAndChildEndedOnDrop {
+        running: Running,
+        /// Read on Unix only: on Windows the program's job holds the child.
+        #[cfg_attr(windows, allow(dead_code))]
+        child: Option<u32>,
+    }
+
+    impl ProgramAndChildEndedOnDrop {
+        /// Ends the program, when it still runs, and the child, when it still runs.
+        /// `stop_group` ends both while the program has not been waited for, and on Windows
+        /// also after: it ends the program's job. On Unix it sends nothing once the program
+        /// has been waited for; the child then runs on in the process group the program
+        /// led, whose id names no other group while the child is in it, so that group is
+        /// ended.
+        fn end(&mut self) {
+            self.running.stop_group();
+            #[cfg(unix)]
+            if self.child.is_some_and(is_running) {
+                end_group_led_by(self.running.id());
+            }
+        }
+    }
+
+    impl Drop for ProgramAndChildEndedOnDrop {
+        fn drop(&mut self) {
+            self.end();
+        }
+    }
+
+    /// A program that exits while the child it started runs on is seen to have ended, with
+    /// its exit code: `try_wait` answers for the program, not for what it started.
+    #[test]
+    fn a_program_that_ends_while_its_child_runs_is_seen_to_have_ended() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("ids");
+        let mut command = this_binary_playing("starts a child and exits with 3");
+        command.env(PIDS, &file);
+        let mut guard = ProgramAndChildEndedOnDrop {
+            running: start(command).unwrap(),
+            child: None,
+        };
+        let running = &mut guard.running;
+        // The program exits as soon as it has written the ids: an end seen while the file
+        // is there is no end without them, and the next look reads the file.
+        let (program, child) = ids_written_to(&file, &mut || {
+            running.try_wait().unwrap().filter(|_| !file.exists())
+        });
+        guard.child = Some(child);
+        assert_eq!(program, guard.running.id());
+        let status = ended(&mut guard.running);
+        assert_eq!(status.code(), Some(3), "{status}");
+        // The child waits for a minute: still running, it shows the end seen was the
+        // program's alone.
+        assert!(
+            is_running(child),
+            "the program {program} was seen to end only once its child {child} had ended"
+        );
+        guard.end();
+        assert!(gone_soon(child), "the child {child} outlived the end");
     }
 
     /// A child started by [`crate::testing::start_in_group`] whose group is stopped when
