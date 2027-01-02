@@ -985,10 +985,10 @@ whenever the repository is found; outside one it fails as every command does.
   - `setup`: the copy `setup` installs: its `folder`, and `installed`, whether a whole
     copy is there (its program is there and can be run). `null` for a language `setup`
     installs nothing for, or when no user's folder can be told: `LEYLINE_HOME` is unset,
-    and the system's place for a user's caches is not given: on macOS, no absolute
-    `HOME`; on Windows, no absolute `%LOCALAPPDATA%`; on Linux, neither an absolute
-    `XDG_CACHE_HOME` nor an absolute `HOME`. The README says where the folder is on each
-    system.
+    and the system's place for a user's caches is not given: on macOS and Linux, neither
+    an absolute `XDG_CACHE_HOME` nor an absolute `HOME`; on Windows, no absolute
+    `%LOCALAPPDATA%`. A value that is not UTF-8 counts as not given. The README says where
+    the folder is on each system.
   - `helpers`: each program the indexer runs by name, in the order of the language's
     data: `program`, and `found`, its path, or `null` when it was not found or its
     variable names what cannot be run.

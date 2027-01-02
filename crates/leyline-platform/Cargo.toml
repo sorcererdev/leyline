@@ -9,7 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-# `paths::canonical` and `paths::set_directory_modified`, which the core shares with Leyline.
+# `paths::canonical`, `paths::set_directory_modified` and `dirs::user_cache_dir`, which the
+# core shares with Leyline, and its `MapEnv`, which carries the variables to that function.
 sorcerer-core = "=0.17.1"
 
 # The flags that refuse to open a link, and the error that says so; ending a process group;

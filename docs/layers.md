@@ -566,10 +566,12 @@ Two crates have no layer directories, and the check passes them as they are:
 - `leyline-platform`: every question put to the operating system, and nothing else. All
   of it is adapter code, so there is nothing for an inner layer to hold. Part of it is the
   monorepo core's (`sorcerer-core`), handed on under the crate's own names: `canonical`,
-  `set_directory_modified` and the rules of `user_cache_dir`. The rest is Leyline's own and
-  waits for the core to have it: starting a program with `Running` and stopping its group,
-  the files, the user's home, data and git configuration folders, and the reading of the
-  program's base environment.
+  `set_directory_modified` and, for `user_cache_dir`, where the folder is. Which values
+  reach the core (set, not empty, absolute, UTF-8) is Leyline's. The rest is Leyline's own;
+  the main parts are starting a program with `Running` and stopping its group, the files,
+  the user's home, data and git configuration folders, and the reading of the program's base
+  environment. Starting a program with `Running` stays Leyline's because the core's
+  differs, on Windows (see `docs/decisions.md`); the rest waits for the core to have it.
 - `leyline-testkit`: support for tests, and the stand-in program that plays the
   indexers and installers in tests.
 

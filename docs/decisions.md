@@ -990,7 +990,7 @@ of what was thought then; this section says what was done.
 - **On macOS the user's folder moves.** It was `~/Library/Caches/leyline`. It is now
   `$XDG_CACHE_HOME/leyline` when that is an absolute path, else `~/.cache/leyline`, as on
   Linux. `LEYLINE_HOME` still takes any path. On Windows the place is unchanged
-  (`%LOCALAPPDATA%`); the one change there is the next bullet. The data folder
+  (`%LOCALAPPDATA%`); the one change there is the bullet on a value that is not UTF-8. The data folder
   (`dirs::user_data_dir`) is unchanged on every system, a value that is not UTF-8
   included (on Windows it reads `LOCALAPPDATA` itself).
 - **Nothing looks at the old folder.** Nothing reads, moves or removes
@@ -998,8 +998,9 @@ of what was thought then; this section says what was done.
   on a new machine, and the README says to run `setup` once more; the old folder can be
   removed by hand.
 - **A value that is not UTF-8 now tells nothing** for the cache folder, on every system
-  (`XDG_CACHE_HOME`, `HOME` or `LOCALAPPDATA`). Before, on every system, such a value
-  gave a folder.
+  (`XDG_CACHE_HOME`, `HOME` or `LOCALAPPDATA`). Before, such a value gave a folder on the
+  system that read its variable: `HOME` on macOS, `LOCALAPPDATA` on Windows, `XDG_CACHE_HOME`
+  and `HOME` on other Unix systems.
 - **`process::start` with `Running` stays Leyline's own.** Reading the core's code shows
   two differences on Windows from what Leyline's comments promise. The core's start sets
   the creation flags to "suspended" alone, so the new console group with Ctrl-C turned off
@@ -1007,7 +1008,7 @@ of what was thought then; this section says what was done.
   its wait for the job has no limit; Leyline's answers the program's own exit and waits for
   the job five seconds at most. The design had asked for a trial of the core's code in CI
   on the three systems. The owner dropped the trial on 2 January 2027, on what was read.
-  The plan's task 4 is not built. A test in the platform crate now holds that `try_wait`
+  The plan's task 4, that trial, is not built. A test in the platform crate now holds that `try_wait`
   answers for the program itself when something it started still runs, so whoever replaces
   `start` at the move meets it.
 

@@ -468,8 +468,8 @@ mod tests {
     /// Not a test of its own: the part a started program plays, by [`PART`].
     /// `starts a child` starts this binary again playing `waits`, writes its own id and the
     /// child's to the file [`PIDS`] names, then waits for the child; `starts a child and
-    /// exits with 3` does the same, then exits with the code 3 without waiting for the
-    /// child; `starts a child in a group` does the same as `starts a child` with the child
+    /// exits with 3` starts the child and writes the two ids as `starts a child` does, then
+    /// exits with the code 3 without waiting for the child; `starts a child in a group` does the same as `starts a child` with the child
     /// started by [`start`]; `waits` waits for [`PART_WAITS`]; `exits with 3` exits with the
     /// code 3.
     #[test]

@@ -63,8 +63,9 @@ pub fn user_cache_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf>
 /// On macOS it is `Library/Application Support` under the home, which must be absolute
 /// (`XDG_DATA_HOME` is not read there). On other Unix systems it is `XDG_DATA_HOME` when
 /// absolute, else `.local/share` under an absolute home. On Windows it is `%LOCALAPPDATA%`
-/// when absolute: the same folder as [`user_cache_dir`], as Windows has no other that stays
-/// on the machine.
+/// when absolute: for a value that is text (UTF-8), the same folder as [`user_cache_dir`], as
+/// Windows has no other that stays on the machine. A value that is not UTF-8 gives a data
+/// folder and no cache folder.
 ///
 /// Example: on Linux with only `HOME=/home/ann` set, it is `/home/ann/.local/share`.
 pub fn user_data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -229,6 +230,14 @@ mod tests {
                 ("XDG_CACHE_HOME", OsStr::new("/x"))
             ])),
             p("/x")
+        );
+        // The mirror: a cache variable that is not UTF-8 tells nothing; HOME beside it is read.
+        assert_eq!(
+            user_cache_dir(&os_vars(&[
+                ("XDG_CACHE_HOME", odd.as_os_str()),
+                ("HOME", OsStr::new("/h"))
+            ])),
+            Some(cache)
         );
     }
 

@@ -84,6 +84,8 @@ folder is `$LEYLINE_HOME` when it is set; else, on Windows, `%LOCALAPPDATA%\leyl
 macOS, Linux and other systems, `$XDG_CACHE_HOME/leyline` when that variable is an
 absolute path, else `~/.cache/leyline`. A Mac that ran `setup` before should run it once
 more: the old folder `~/Library/Caches/leyline` is not read, and can be removed by hand.
+A value of `XDG_CACHE_HOME`, `HOME` or `%LOCALAPPDATA%` that is not UTF-8 is not used;
+`LEYLINE_HOME` takes any path.
 It fetches from npm, with
 your own npm configuration, and only when you run it: `npm ci` on a lockfile the binary
 carries, which pins every package with its hash, with no package's scripts run (`npm`
